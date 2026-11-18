@@ -1,6 +1,7 @@
 //! `gba-port`: identifies the game, builds it the first time (cached) and plays it.
 //!   gba-port                          the launcher window (Windows): choose the ROM once, then Play
-//!   gba-port <rom.gba> [--games DIR] [--cache DIR] [--no-launch] [--language es|en|default] [-- <player args>]
+//!                                     (Linux without a terminal: zenity/kdialog dialogs; `--choose-rom` asks again)
+//!   gba-port <rom.gba> [--games DIR] [--cache DIR] [--no-launch] [--choose-rom] [--language es|en|default] [-- <player args>]
 //! Without a ROM in a terminal it plays the last one. Exit codes: 0 ok, 1 failed, 2 usage, 3 unknown ROM,
 //! 4 no compiler or SDL2, 5 build failed.
 //! On Windows the program belongs to the windows subsystem (no console on a double click); started from a terminal it
@@ -23,6 +24,7 @@ fn main() {
     let (mut games, mut cache, mut launch) = (None, None, true);
     let mut game_args: Vec<String> = Vec::new();
     let mut language: Option<String> = None;
+    let mut choose = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -30,12 +32,15 @@ fn main() {
             "--cache" => cache = it.next().map(PathBuf::from),
             "--no-launch" => launch = false,
             "--language" => language = it.next().cloned(),
+            "--choose-rom" => choose = true,
             "--" => game_args.extend(it.by_ref().cloned()),
             "-h" | "--help" => usage(),
             s if s.starts_with('-') => usage(),
             s => rom = Some(PathBuf::from(s)),
         }
     }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = choose; // only the Linux dialogs use it
     let exe = std::env::current_exe().unwrap_or_default();
     let Some(root) = port::root_dir(&exe) else {
         eprintln!("error: runtime/ not found next to the program");
@@ -68,6 +73,31 @@ fn main() {
         }
     }
 
+    // Linux without a terminal (a double click or a .desktop file): the desktop's own dialogs (zenity or kdialog)
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if console && gba_recomp::launcher_linux::without_terminal() {
+        use gba_recomp::launcher_linux as ll;
+        if let Some(tool) = ll::find_tool() {
+            let lang = ll::lang_from_env();
+            let recalled = port::recalled_rom(&cache);
+            let rom = match rom {
+                Some(r) => r,
+                None => match recalled.clone().filter(|_| !choose) {
+                    Some(r) => r,
+                    None => match ll::pick_rom(tool, lang, &ll::start_dir(recalled.as_deref())) {
+                        Some(r) => r,
+                        None => std::process::exit(0), // closed the dialog
+                    },
+                },
+            };
+            let ui = ll::DialogUi::new(tool, lang);
+            let o = Options { rom, root, engine, games_dir, cache };
+            let code = port::run(&o, launch, &game_args, &ui);
+            drop(ui);
+            std::process::exit(code);
+        }
+    }
+
     let Some(rom) = rom.or_else(|| port::recalled_rom(&cache)) else { usage() };
     let o = Options { rom, root, engine, games_dir, cache };
     std::process::exit(port::run(&o, launch, &game_args, &ConsoleUi));
@@ -97,6 +127,6 @@ fn update_from_console() -> i32 {
 }
 
 fn usage() -> ! {
-    eprintln!("gba-port [<rom.gba>] [--games DIR] [--cache DIR] [--no-launch] [--language es|en|default] [-- <player args>]\n  without a ROM, plays the last one (the launcher window opens when there is no terminal)");
+    eprintln!("gba-port [<rom.gba>] [--games DIR] [--cache DIR] [--no-launch] [--choose-rom] [--language es|en|default] [-- <player args>]\n  without a ROM, plays the last one (the launcher window opens when there is no terminal)");
     std::process::exit(2)
 }

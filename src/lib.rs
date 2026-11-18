@@ -7,6 +7,8 @@ pub mod discover;
 pub mod gen;
 pub mod gen_arm;
 pub mod launcher;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub mod launcher_linux;
 #[cfg(windows)]
 pub mod launcher_win;
 pub mod map;
