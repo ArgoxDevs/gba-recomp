@@ -1,5 +1,5 @@
 /* Plays the recompiled game in a window (SDL2): video, keyboard and game controller, frame pacing at 59.7275 Hz.
-     play <rom.gba> [--scale N] [--fullscreen] [--nolimit]
+     play <rom.gba> [--scale N] [--window WxH] [--fullscreen] [--nolimit]
    Keys (rebindable in the menu): arrows, X = A, Z = B, A = L, S = R, Enter = Start, Backspace = Select; Tab (held) = fast forward; F11 = full screen; R (held) or L3 = rewind; F1 or Esc = menu (language, video, audio, controls; Start+Back on a controller);
    F5 = save state, F8 = load state (slot 1..9 with the number keys; <rom>.sN; done at the next pass of the game's main loop);
    F12 = screenshot (shot-N.ppm); window close or Quit in the menu = quit. Controller: B/A = A/B, shoulders = L/R, Start, Back = Select, D-pad or left stick. */
@@ -105,6 +105,26 @@ static u32 key_state(void) {
     return r;
 }
 
+/* --main-shot FILE.ppm: writes the window as it was just presented (frame 900) and quits (tests of the video settings) */
+static const char *main_shot_path;
+static void main_shot(void) {
+    int w, h;
+    SDL_GetRendererOutputSize(ren, &w, &h);
+    uint32_t *px = malloc((size_t)w * h * 4);
+    if (px && SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_ARGB8888, px, w * 4) == 0) {
+        FILE *f = fopen(main_shot_path, "wb");
+        if (f) {
+            fprintf(f, "P6
+%d %d
+255
+", w, h);
+            for (int i = 0; i < w * h; i++) { uint8_t q[3] = {(uint8_t)(px[i] >> 16), (uint8_t)(px[i] >> 8), (uint8_t)px[i]}; fwrite(q, 1, 3, f); }
+            fclose(f);
+        }
+    }
+    exit(0);
+}
+
 static void on_frame(u32 frame) {
     if (menu_shot_path && frame == 900) menu_shot();
 #ifdef __ANDROID__
@@ -194,16 +214,16 @@ static void on_frame(u32 frame) {
     sys_keys = key_state();
     if (rewinding && rt_rewind_steps() > 0) {
         /* a mark on the picture while going back (the picture of the game is not touched) */
-        static uint8_t rgb[240 * 160 * 3]; static uint32_t px[240 * 160];
+        static uint8_t rgb[240 * 160 * 3]; static uint32_t px[240 * 160]; const uint32_t *view = frame_view();
         Canvas cv = {rgb, 240, 160};
-        for (int i = 0; i < 240 * 160; i++) { uint32_t c = ((uint32_t *)ppu_frame)[i]; rgb[i * 3] = (uint8_t)(c >> 16); rgb[i * 3 + 1] = (uint8_t)(c >> 8); rgb[i * 3 + 2] = (uint8_t)c; }
+        for (int i = 0; i < 240 * 160; i++) { uint32_t c = view[i]; rgb[i * 3] = (uint8_t)(c >> 16); rgb[i * 3 + 1] = (uint8_t)(c >> 8); rgb[i * 3 + 2] = (uint8_t)c; }
         cv_rect(&cv, 4, 4, 62, 13, 0x101028);
         ui_arrow(&cv, 8, 7, -1, UI_WARN); ui_arrow(&cv, 12, 7, -1, UI_WARN);
         text_draw(&cv, 20, 4, "REWIND", UI_TEXT, 0);
         for (int i = 0; i < 240 * 160; i++) px[i] = (uint32_t)rgb[i * 3] << 16 | (uint32_t)rgb[i * 3 + 1] << 8 | rgb[i * 3 + 2];
         SDL_UpdateTexture(tex, NULL, px, 240 * 4);
     } else
-    SDL_UpdateTexture(tex, NULL, ppu_frame, 240 * 4);
+    SDL_UpdateTexture(tex, NULL, frame_view(), 240 * 4);
     SDL_RenderClear(ren);
 #ifdef __ANDROID__
     if (touch_portrait()) { /* upright: the picture across the top, the buttons in the space below */
@@ -216,7 +236,7 @@ static void on_frame(u32 frame) {
         SDL_RenderSetLogicalSize(ren, 240, 160);
 #endif
     if (cfg.borders) draw_bars();
-    SDL_RenderCopy(ren, tex, NULL, NULL);
+    draw_picture();
 #ifdef __ANDROID__
     }
 #endif
@@ -224,6 +244,7 @@ static void on_frame(u32 frame) {
     touch_draw(sys_keys);
 #endif
     SDL_RenderPresent(ren);
+    if (main_shot_path && frame == 900) main_shot();
 #ifdef __ANDROID__
     SDL_RenderSetLogicalSize(ren, 0, 0); /* at rest: SDL maps a touch through the logical size when it arrives, not when it is polled */
 #endif
@@ -252,15 +273,17 @@ static void on_frame(u32 frame) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: play <rom.gba> [--scale N] [--fullscreen] [--nolimit]\n"); return 2; }
-    int scale = 4, full = 0;
+    if (argc < 2) { fprintf(stderr, "usage: play <rom.gba> [--scale N] [--window WxH] [--fullscreen] [--nolimit]\n"); return 2; }
+    int scale = 4, full = 0, win_w = 0, win_h = 0;
     const char *saves_dir = NULL, *title = "gba-recomp", *cli_lang = "";
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--window") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &win_w, &win_h);
         else if (!strcmp(argv[i], "--saves") && i + 1 < argc) saves_dir = argv[++i];
         else if (!strcmp(argv[i], "--title") && i + 1 < argc) title = argv[++i];
         else if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) snprintf(game_dir, sizeof game_dir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--language") && i + 1 < argc) cli_lang = argv[++i];
+        else if (!strcmp(argv[i], "--main-shot") && i + 1 < argc) main_shot_path = argv[++i];
         else if (!strcmp(argv[i], "--menu-shot") && i + 1 < argc) menu_shot_path = argv[++i];
         else if (!strcmp(argv[i], "--menu-tab") && i + 1 < argc) menu_tab = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--menu-focus") && i + 1 < argc) menu_focus = atoi(argv[++i]);
@@ -292,7 +315,7 @@ int main(int argc, char **argv) {
     rt_game_init(game_dir, !strcmp(cli_lang, "dump") ? "dump" : langs[cfg.lang].code);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
-    win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 240 * scale, 160 * scale,
+    win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w > 0 ? win_w : 240 * scale, win_h > 0 ? win_h : 160 * scale,
                            SDL_WINDOW_RESIZABLE);
     ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED) : NULL;
     if (!ren && win) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);

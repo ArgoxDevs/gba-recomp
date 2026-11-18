@@ -8,9 +8,10 @@
  * window as in full screen. The whole window is composed in software into one texture, only when something changed.
  * The colours and the name come from the game's profile (--theme, --brand) and the emblem from <game dir>/emblem.bmp.
  * Settings live in config.ini (in the saves folder), apply at once and are saved when the menu closes. */
+double pow(double, double); /* (math.h clashes with a constant of play_ui.h) */
 #include "play_ui.h"
 
-typedef struct { int lang; int fit; int smooth; int fullscreen; int volume; int rewind; int borders; int t_opacity, t_size, t_quick, t_haptic, t_left, t_hide;
+typedef struct { int lang; int fit; int smooth; /* 0 none, 1 soft (bilinear), 2 sharp */ int color; /* GBA screen colours */ int lcd; /* 0 off, 1 scanlines, 2 grid */ int fullscreen; int volume; int rewind; int borders; int t_opacity, t_size, t_quick, t_haptic, t_left, t_hide;
     float tb_dx[11], tb_dy[11]; int tb_sc[11], tb_op[11]; /* per touch button: offset (fraction of the window), size % and opacity % */ } Settings;
 static int touch_edit_req; /* the menu asks play.c to open the editor of the touch buttons */
 static void touch_layout_reset(void); /* lang: index into langs[] */
@@ -39,7 +40,7 @@ static int emblem_ok;
 static const struct { const char *code, *name; } langs[] = { {"", "English"}, {"es", "Espa\xC3\xB1ol"} };
 #define N_LANGS 2
 
-static void cfg_defaults(void) { cfg.lang = 0; cfg.fit = 0; cfg.smooth = 0; cfg.fullscreen = 0; cfg.volume = 100; cfg.rewind = 1; cfg.borders = 1; cfg.t_opacity = 100; cfg.t_size = 100; cfg.t_quick = 1; cfg.t_haptic = 1; cfg.t_left = 0; cfg.t_hide = 1; for (int i = 0; i < 11; i++) { cfg.tb_dx[i] = cfg.tb_dy[i] = 0; cfg.tb_sc[i] = cfg.tb_op[i] = 100; } }
+static void cfg_defaults(void) { cfg.lang = 0; cfg.fit = 0; cfg.smooth = 0; cfg.color = 0; cfg.lcd = 0; cfg.fullscreen = 0; cfg.volume = 100; cfg.rewind = 1; cfg.borders = 1; cfg.t_opacity = 100; cfg.t_size = 100; cfg.t_quick = 1; cfg.t_haptic = 1; cfg.t_left = 0; cfg.t_hide = 1; for (int i = 0; i < 11; i++) { cfg.tb_dx[i] = cfg.tb_dy[i] = 0; cfg.tb_sc[i] = cfg.tb_op[i] = 100; } }
 
 static int lang_index(const char *code) {
     for (int i = 0; i < N_LANGS; i++) if (!strcmp(langs[i].code, code)) return i;
@@ -60,7 +61,9 @@ static void cfg_load(void) {
         v[strcspn(v, "\r\n")] = 0;
         if (!strcmp(line, "language")) cfg.lang = lang_index(v);
         else if (!strcmp(line, "scaling")) cfg.fit = !strcmp(v, "fit");
-        else if (!strcmp(line, "smooth")) cfg.smooth = atoi(v) != 0;
+        else if (!strcmp(line, "smooth")) { cfg.smooth = atoi(v); if (cfg.smooth < 0 || cfg.smooth > 2) cfg.smooth = 0; }
+        else if (!strcmp(line, "color")) cfg.color = atoi(v) != 0;
+        else if (!strcmp(line, "lcd")) { cfg.lcd = atoi(v); if (cfg.lcd < 0 || cfg.lcd > 2) cfg.lcd = 0; }
         else if (!strcmp(line, "borders")) cfg.borders = atoi(v) != 0;
         else if (!strcmp(line, "fullscreen")) cfg.fullscreen = atoi(v) != 0;
         else if (!strcmp(line, "touch_opacity")) { cfg.t_opacity = atoi(v); if (cfg.t_opacity < 20) cfg.t_opacity = 20; if (cfg.t_opacity > 100) cfg.t_opacity = 100; }
@@ -94,6 +97,7 @@ static void cfg_save(void) {
     if (!f) return;
     fprintf(f, "# Options of the player. Edit by hand or from the menu (F1).\nlanguage=%s\nscaling=%s\nsmooth=%d\nfullscreen=%d\nvolume=%d\nrewind=%d\nborders=%d\n",
             langs[cfg.lang].code, cfg.fit ? "fit" : "integer", cfg.smooth, cfg.fullscreen, cfg.volume, cfg.rewind, cfg.borders);
+    fprintf(f, "color=%d\nlcd=%d\n", cfg.color, cfg.lcd);
     fprintf(f, "touch_opacity=%d\ntouch_size=%d\ntouch_quick=%d\ntouch_haptic=%d\ntouch_left=%d\ntouch_hide=%d\n", cfg.t_opacity, cfg.t_size, cfg.t_quick, cfg.t_haptic, cfg.t_left, cfg.t_hide);
     for (int i = 0; i < 11; i++) fprintf(f, "tb_%d=%.4f,%.4f,%d,%d\n", i, cfg.tb_dx[i], cfg.tb_dy[i], cfg.tb_sc[i], cfg.tb_op[i]);
     for (int i = 0; i < rt_opt_count(); i++) fprintf(f, "opt_%s=%d\n", rt_opt_get(i)->id, rt_opt_val[i]);
@@ -124,11 +128,82 @@ static void emblem_load(void) {
     SDL_FreeSurface(c);
 }
 
-/* the window and the picture follow the settings */
+/* The picture the player shows: the PPU's frame, or that frame with the colours of a GBA screen (Settings.color). The LCD of the
+   console was dark and its primaries bled into each other: the pixel is taken to linear light with gamma 3, mixed a little (the primaries bleed into each other), and put back with 2.2. */
+static const uint32_t *frame_view(void) {
+    static uint32_t out[160][240];
+    static float lin[256]; static uint8_t back[4096]; static int ready;
+    if (!cfg.color) return &ppu_frame[0][0];
+    if (!ready) {
+        for (int i = 0; i < 256; i++) lin[i] = (float)pow(i / 255.0, 3.0);
+        for (int i = 0; i < 4096; i++) back[i] = (uint8_t)(pow(i / 4095.0, 1.0 / 2.2) * 255.0 + 0.5);
+        ready = 1;
+    }
+    for (int y = 0; y < 160; y++) for (int x = 0; x < 240; x++) {
+        uint32_t c = ppu_frame[y][x];
+        float r = lin[c >> 16 & 255], g = lin[c >> 8 & 255], b = lin[c & 255];
+        float R = (r * 28 + g * 3 + b * 1) / 32, G = (g * 26 + b * 6) / 32, B = (r * 1 + g * 3 + b * 28) / 32;
+        if (R > 1) R = 1;
+        if (G > 1) G = 1;
+        if (B > 1) B = 1;
+        out[y][x] = (uint32_t)back[(int)(R * 4095 + 0.5f)] << 16 | (uint32_t)back[(int)(G * 4095 + 0.5f)] << 8 | back[(int)(B * 4095 + 0.5f)];
+    }
+    return &out[0][0];
+}
+
+static SDL_Texture *tex_up, *tex_lcd; /* the sharp-bilinear intermediate and the LCD overlay */
+static int up_p, lcd_built;
+
 static void make_texture(void) {
     if (tex) SDL_DestroyTexture(tex);
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, cfg.smooth ? "1" : "0");
+    if (tex_up) { SDL_DestroyTexture(tex_up); tex_up = NULL; up_p = 0; }
+    if (tex_lcd) { SDL_DestroyTexture(tex_lcd); tex_lcd = NULL; lcd_built = 0; }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, cfg.smooth == 1 ? "1" : "0");
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, 240, 160);
+}
+
+#define LCD_P 6 /* the overlay has 6 by 6 pixels for each pixel of the GBA: the dark part is the last rows and columns of each cell */
+static void lcd_overlay_make(void) {
+    static uint32_t px[160 * LCD_P][240 * LCD_P];
+    static const int dark[LCD_P] = {0, 0, 0, 0, 36, 96}; /* alpha of each row/column of a cell */
+    for (int y = 0; y < 160 * LCD_P; y++) for (int x = 0; x < 240 * LCD_P; x++) {
+        int a = dark[y % LCD_P];
+        if (cfg.lcd == 2) { int b = dark[x % LCD_P]; a = a + b - a * b / 255; }
+        px[y][x] = (uint32_t)a << 24; /* black with that alpha */
+    }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    tex_lcd = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 240 * LCD_P, 160 * LCD_P);
+    if (tex_lcd) { SDL_UpdateTexture(tex_lcd, NULL, px, 240 * LCD_P * 4); SDL_SetTextureBlendMode(tex_lcd, SDL_BLENDMODE_BLEND); }
+    lcd_built = cfg.lcd;
+}
+
+/* The picture of the game on the window: straight from `tex`, or (sharp) first scaled by a whole number with hard pixels so the
+   final stretch to the window only blurs the edge of each pixel, and then with the LCD lines over it. */
+static void draw_picture(void) {
+    SDL_Texture *src = tex;
+    int ww, wh;
+    SDL_GetRendererOutputSize(ren, &ww, &wh);
+    double f = (double)ww / 240 < (double)wh / 160 ? (double)ww / 240 : (double)wh / 160;
+    if (cfg.smooth == 2 && f >= 2 && cfg.fit) {
+        int p = (int)f > 8 ? 8 : (int)f;
+        if (!tex_up || up_p != p) {
+            if (tex_up) SDL_DestroyTexture(tex_up);
+            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+            tex_up = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 240 * p, 160 * p);
+            up_p = p;
+        }
+        if (tex_up && SDL_SetRenderTarget(ren, tex_up) == 0) {
+            SDL_RenderCopy(ren, tex, NULL, NULL);
+            SDL_SetRenderTarget(ren, NULL);
+            src = tex_up;
+        }
+    }
+    SDL_RenderCopy(ren, src, NULL, NULL);
+    if (cfg.lcd) {
+        if (tex_lcd && lcd_built != cfg.lcd) { SDL_DestroyTexture(tex_lcd); tex_lcd = NULL; }
+        if (!tex_lcd) lcd_overlay_make();
+        if (tex_lcd) SDL_RenderCopy(ren, tex_lcd, NULL, NULL);
+    }
 }
 
 static void apply_video(void) {
@@ -181,7 +256,7 @@ static const char *tr(const char *s) {
         {"Settings", "Ajustes"}, {"Game", "Juego"}, {"Video", "V\xC3\xAD" "deo"}, {"Audio", "Sonido"},
         {"Language", "Idioma"}, {"Restart the game", "Reiniciar el juego"}, {"Restore defaults", "Restaurar valores"}, {"Quit", "Salir"},
         {"Scaling", "Escalado"}, {"Whole", "Enteros"}, {"Fit", "Ajustado"},
-        {"Smoothing", "Suavizado"}, {"Full screen", "Pantalla completa"}, {"Side bars", "Barras laterales"}, {"On", "S\xC3\xAD"}, {"Off", "No"}, {"Volume", "Volumen"},
+        {"Filter", "Filtro"}, {"None", "Ninguno"}, {"Soft", "Suave"}, {"Sharp", "N\xC3\xADtido"}, {"GBA colors", "Colores GBA"}, {"LCD effect", "Efecto LCD"}, {"Lines", "L\xC3\xADneas"}, {"Grid", "Rejilla"}, {"Full screen", "Pantalla completa"}, {"Side bars", "Barras laterales"}, {"On", "S\xC3\xAD"}, {"Off", "No"}, {"Volume", "Volumen"},
         {"Language of the game's text. Changing it restarts the game; your saved game is kept.",
          "Idioma del texto del juego. Cambiarlo reinicia el juego; la partida guardada se conserva."},
         {"Starts the game again from the title screen. The saved game is kept.", "Vuelve a empezar desde la pantalla de t\xC3\xADtulo. La partida guardada se conserva."},
@@ -189,7 +264,10 @@ static const char *tr(const char *s) {
         {"Closes the game.", "Cierra el juego."},
         {"Whole keeps every pixel the same size and the picture sharp; Fit fills the window, with uneven pixels.",
          "Enteros mantiene los p\xC3\xADxeles iguales y la imagen n\xC3\xADtida; Ajustado llena la ventana, con p\xC3\xADxeles desiguales."},
-        {"Softens the edges of the scaled picture.", "Suaviza los bordes de la imagen ampliada."},
+        {"How the picture is stretched when it does not fit whole: Soft blurs it, Sharp keeps the pixels crisp and only softens their edges (it matters with Fit).", "C\xC3\xB3mo se estira la imagen cuando no cabe entera: Suave la difumina; N\xC3\xADtido mantiene los p\xC3\xADxeles definidos y solo suaviza sus bordes (importa con Ajustado)."},
+        {"How the picture is stretched when it does not fit whole: Soft blurs it.", "C\xC3\xB3mo se estira la imagen cuando no cabe entera: Suave la difumina."},
+        {"The colours of the console's own screen: a little darker, warmer and softer than a modern monitor. The art was drawn for it.", "Los colores de la pantalla de la consola: algo m\xC3\xA1s oscuros, c\xC3\xA1lidos y suaves que en un monitor moderno. El arte se dibuj\xC3\xB3 para ella."},
+        {"Fine dark lines between the pixels, like the console's screen (Lines: rows; Grid: rows and columns). Best at 3x or more.", "L\xC3\xADneas oscuras finas entre los p\xC3\xADxeles, como la pantalla de la consola (L\xC3\xADneas: filas; Rejilla: filas y columnas). Mejor a 3x o m\xC3\xA1s."},
         {"Switches between a window and the whole screen (F11).", "Alterna entre ventana y pantalla completa (F11)."},
         {"Fills the space at the sides of the picture, on a wide window, with a pattern in the colours of the game.", "Llena el espacio a los lados de la imagen, en una ventana ancha, con un dibujo en los colores del juego."},
         {"Volume of the game's sound.", "Volumen del sonido del juego."},
@@ -233,9 +311,11 @@ static const Row rows_game[] = {
 };
 static const Row rows_video[] = {
     {"Scaling", "Whole keeps every pixel the same size and the picture sharp; Fit fills the window, with uneven pixels."},
-    {"Smoothing", "Softens the edges of the scaled picture."},
+    {"Filter", "How the picture is stretched when it does not fit whole: Soft blurs it, Sharp keeps the pixels crisp and only softens their edges (it matters with Fit)."},
     {"Full screen", "Switches between a window and the whole screen (F11)."},
     {"Side bars", "Fills the space at the sides of the picture, on a wide window, with a pattern in the colours of the game."},
+    {"GBA colors", "The colours of the console's own screen: a little darker, warmer and softer than a modern monitor. The art was drawn for it."},
+    {"LCD effect", "Fine dark lines between the pixels, like the console's screen (Lines: rows; Grid: rows and columns). Best at 3x or more."},
 };
 static const Row rows_audio[] = { {"Volume", "Volume of the game's sound."} };
 /* the buttons in the order of the menu: the index into kb[] and pb[] of row r */
@@ -265,7 +345,7 @@ static const Row rows_touch[] = {
 };
 static const Row rows_video_touch[] = {
     {"Scaling", "Whole keeps every pixel the same size and the picture sharp; Fit fills the window, with uneven pixels."},
-    {"Smoothing", "Softens the edges of the scaled picture."},
+    {"Filter", "How the picture is stretched when it does not fit whole: Soft blurs it."},
     {"Side bars", "Fills the space at the sides of the picture, on a wide window, with a pattern in the colours of the game."},
 };
 static const Row rows_state[] = {
@@ -279,7 +359,7 @@ static const Category cats[] = {
 #ifdef __ANDROID__
     {"Game", rows_game, 4}, {"Video", rows_video_touch, 3}, {"Audio", rows_audio, 1}, {"Controls", rows_touch, 8}, {"States", rows_state, 4},
 #else
-    {"Game", rows_game, 4}, {"Video", rows_video, 4}, {"Audio", rows_audio, 1}, {"Controls", rows_ctl, 11}, {"States", rows_state, 4},
+    {"Game", rows_game, 4}, {"Video", rows_video, 6}, {"Audio", rows_audio, 1}, {"Controls", rows_ctl, 11}, {"States", rows_state, 4},
 #endif
     {"Extras", NULL, 0},
 };
@@ -329,9 +409,11 @@ static void row_value0(int tab, int r, char *val, size_t n, int *kind, int *pct)
     case 0:  snprintf(val, n, "%s", langs[cfg.lang].name); break;
     case 1: case 2: case 3: *kind = 0; break;
     case 100: snprintf(val, n, "%s", tr(cfg.fit ? "Fit" : "Whole")); break;
-    case 101: snprintf(val, n, "%s", tr(cfg.smooth ? "On" : "Off")); break;
+    case 101: snprintf(val, n, "%s", tr(cfg.smooth == 2 ? "Sharp" : cfg.smooth == 1 ? "Soft" : "None")); break;
     case 102: snprintf(val, n, "%s", tr(cfg.fullscreen ? "On" : "Off")); break;
     case 103: snprintf(val, n, "%s", tr(cfg.borders ? "On" : "Off")); break;
+    case 104: snprintf(val, n, "%s", tr(cfg.color ? "On" : "Off")); break;
+    case 105: snprintf(val, n, "%s", tr(cfg.lcd == 2 ? "Grid" : cfg.lcd == 1 ? "Lines" : "None")); break;
     case 200: *kind = 2; *pct = cfg.volume; snprintf(val, n, "%d%%", cfg.volume); break;
     case 310: *kind = 0; break;
     case 400: snprintf(val, n, "%d", slot); break;
@@ -381,9 +463,15 @@ static void menu_change(int dir) { /* dir: -1, +1, or 0 for Enter */
     case 2: if (dir == 0) { int l = cfg.lang; cfg_defaults(); cfg.lang = l; apply_video(); } break;
     case 3: if (dir == 0) menu_quit = 1; break;
     case 100: cfg.fit = !cfg.fit; break;
+#ifdef __ANDROID__
     case 101: cfg.smooth = !cfg.smooth; break;
+#else
+    case 101: cfg.smooth = (cfg.smooth + d + 3) % 3; break;
+#endif
     case 102: cfg.fullscreen = !cfg.fullscreen; apply_video(); break;
     case 103: cfg.borders = !cfg.borders; break;
+    case 104: cfg.color = !cfg.color; break;
+    case 105: cfg.lcd = (cfg.lcd + d + 3) % 3; break;
     case 200: cfg.volume += 10 * d; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 100) cfg.volume = 100; break;
     case 310: if (dir == 0) bind_defaults(); break;
     case 400: slot = (slot - 1 + d + 9) % 9 + 1; break;
@@ -580,10 +668,11 @@ static void game_blit(uint32_t *win, int ww, int wh, int ax, int aw) {
     if (cfg.fit || f < 1) { dw = (int)(240 * f); dh = (int)(160 * f); }
     else { int s = (int)f; dw = 240 * s; dh = 160 * s; }
     int ox = ax + (aw - dw) / 2, oy = (wh - dh) / 2;
+    const uint32_t *shown = frame_view();
     for (int y = 0; y < dh; y++) {
         uint32_t *dst = win + (size_t)(oy + y) * ww + ox;
         if (!cfg.smooth) {
-            const uint32_t *src = ppu_frame[y * 160 / dh];
+            const uint32_t *src = shown + (size_t)(y * 160 / dh) * 240;
             for (int x = 0; x < dw; x++) dst[x] = src[x * 240 / dw];
         } else {
             int fy = (int)(((y * 2 + 1) * 160 * 256LL) / (dh * 2)) - 128; /* the source row, with an 8-bit fraction */
@@ -597,7 +686,7 @@ static void game_blit(uint32_t *win, int ww, int wh, int ax, int aw) {
                 if (x0 < 0) { x0 = 0; tx = 0; }
                 if (x1 > 239) x1 = 239;
                 if (x0 > 239) x0 = 239;
-                uint32_t a = ppu_frame[y0][x0], b = ppu_frame[y0][x1], c = ppu_frame[y1][x0], d = ppu_frame[y1][x1], out = 0;
+                uint32_t a = shown[y0 * 240 + x0], b = shown[y0 * 240 + x1], c = shown[y1 * 240 + x0], d = shown[y1 * 240 + x1], out = 0;
                 for (int sh = 0; sh < 24; sh += 8) {
                     int top = (int)(a >> sh & 255) * (256 - tx) + (int)(b >> sh & 255) * tx;
                     int bot = (int)(c >> sh & 255) * (256 - tx) + (int)(d >> sh & 255) * tx;
