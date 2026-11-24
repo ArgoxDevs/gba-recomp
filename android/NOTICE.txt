@@ -12,5 +12,5 @@ libtcc (TinyCC)  -  GNU Lesser General Public License 2.1
 SDL2  -  licencia zlib
   https://www.libsdl.org (versión 2.32.10). Texto en licenses/SDL2-zlib.txt.
 
-Código de la app y del motor: https://github.com/AlekayDevs/gba-recomp
-Código del perfil del juego y sus mejoras: https://github.com/AlekayDevs/minishcap-recomp
+Código de la app y del motor: https://github.com/ArgoxDevs/gba-recomp
+Código del perfil del juego y sus mejoras: https://github.com/ArgoxDevs/minishcap-recomp

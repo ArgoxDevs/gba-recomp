@@ -1,4 +1,4 @@
-package io.github.alekaydevs.gbaport;
+package io.github.argoxdevs.gbaport;
 
 import android.app.Activity;
 import android.content.Intent;

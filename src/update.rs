@@ -460,8 +460,8 @@ mod tests {
     fn update_info_is_read_and_checked() {
         let d = temp("info");
         assert_eq!(read_info(&d), None);
-        std::fs::write(d.join("update.info"), "repo=AlekayDevs/minishcap-recomp\nversion=0.1.0\n").unwrap();
-        assert_eq!(read_info(&d), Some(Info { repo: "AlekayDevs/minishcap-recomp".into(), version: "0.1.0".into() }));
+        std::fs::write(d.join("update.info"), "repo=ArgoxDevs/minishcap-recomp\nversion=0.1.0\n").unwrap();
+        assert_eq!(read_info(&d), Some(Info { repo: "ArgoxDevs/minishcap-recomp".into(), version: "0.1.0".into() }));
         std::fs::write(d.join("update.info"), "repo=not a repo\nversion=0.1.0\n").unwrap();
         assert_eq!(read_info(&d), None);
         let _ = std::fs::remove_dir_all(&d);

@@ -12,7 +12,7 @@ def gameDir = new File(profile.parentFile, profile.name - '.toml').canonicalPath
 def gameAssets = layout.buildDirectory.dir('generated/gameAssets')
 
 android {
-    namespace 'io.github.alekaydevs.gbaport'
+    namespace 'io.github.argoxdevs.gbaport'
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {

@@ -1,4 +1,4 @@
-package io.github.alekaydevs.gbaport;
+package io.github.argoxdevs.gbaport;
 
 import android.content.Context;
 import android.content.SharedPreferences;
