@@ -2,6 +2,8 @@
 
 Estado a 2026-11-10. El motor es propio y estático (Rust), hermano de `snes-recomp`; el primer juego es *The Legend of Zelda: The Minish Cap* (USA), en `..\minishcap-recomp`. Este plan lleva lo del motor; lo específico del juego está en `..\minishcap-recomp\plan.md`. Investigación y alternativas: `docs\investigacion.md`.
 
+**Revisión de casillas (2026-11-24):** se marcaron como hechas las secciones 1 a 5 que ya funcionan desde hace tiempo (perfil, generación ARM/Thumb, saltos indirectos, runtime completo, `gba-port`, ejecución sin ventana, `scan`, `check`, TinyCC, documentación y licencia). Siguen abiertas: separar código y datos, tablas de `switch` de ARM, overlays automáticos, comprobar el código generado en ejecución, el sonido a oído y la distribución de Android. Quedan por probar el mando y el móvil con el juego completo.
+
 ## Hecho
 
 - **Carga segura de estados truncados (2026-11-17):** `runtime/gba_state.c` lee y valida el estado completo antes de modificar la máquina. Antes, un archivo truncado restauraba la CPU pero dejaba RAM y dispositivos parcialmente sobrescritos. Regresión en `runtime/state_test.c`: 15 comprobaciones (tres puntos de truncado y una carga válida), sin ROM. Compilar como `bios_test.c`, sustituyendo ese archivo por `state_test.c`, y ejecutar en una carpeta temporal: crea `state-test-*.sst`. Verificados también guardar/cargar y 40 pasos de rebobinado en Minish Cap.
@@ -24,7 +26,7 @@ Estado a 2026-11-10. El motor es propio y estático (Rust), hermano de `snes-rec
 - [ ] **Tablas de `switch` de ARM** (el analizador solo reconoce las de Thumb) y las de otras formas (`TBB`-like no existen en ARMv4, pero hay variantes con `add pc, pc, r0, lsl #2`).
 - [ ] **Más *overlays* automáticos**: hoy se pasan a mano (`--overlay`). Reconocer las rutinas de copia del arranque (`CpuSet`, `CpuFastSet`, DMA y bucles propios) y deducir origen, destino y tamaño; avisar si hay código que se ejecuta desde EWRAM/IWRAM sin overlay (el análisis lo ve como «fuera de la ROM»).
 - [ ] **Código ejecutado desde RAM generado en ejecución** o que se modifica: confirmar que *Minish Cap* no lo hace (parece que solo copia bloques fijos).
-- [ ] **Perfil del juego**: que el motor lea `games\<id>.toml` (hoy hay un borrador con los dos *overlays*): entradas, overlays, tablas de saltos conocidas, ganchos, nombres de símbolos propios.
+- [x] **Perfil del juego**: que el motor lea `games\<id>.toml` (hoy hay un borrador con los dos *overlays*): entradas, overlays, tablas de saltos conocidas, ganchos, nombres de símbolos propios.
 - [x] **Mapa de la ROM** (`map`, `src/map.rs`): clasifica cada byte (cabecera, ARM, Thumb, código de *overlay*, pools de literales, tablas de `switch`, sin reclamar) y lista los huecos. Con *Minish Cap*: el código ocupa `0x08000000..0x080B197A` (727 KB): 76,7 % código, 7,0 % pools y tablas, 108 KB sin reclamar con contenido en 657 tramos, sobre todo cuatro bloques de datos (`0x08008B5C` 55 KB, `0x080046A4` 14 KB, `0x080029B4`, `0x0800137C`). Después de `0x080B2A70` hay 16 MB de datos (gráficos, mapas, texto). Falta distinguir tipos de datos dentro de los huecos y marcar los pools que la ruta lineal no debe tratar como código.
 
 ## 2. Generación de C
@@ -32,24 +34,24 @@ Estado a 2026-11-10. El motor es propio y estático (Rust), hermano de `snes-rec
 Spike hecho para Thumb (`src/gen.rs`, `runtime/`, `tools/spike.sh`, detalle en `docs/generacion-c.md`): 6782 de 7054 funciones traducidas, 14 MB de C que TinyCC compila en 1,4 s, y 0 diferencias contra Unicorn en 52 138 casos (3100 funciones). Las decisiones de abajo quedan así:
 
 - [x] **Forma del C** (decidido: registros e indicadores locales, volcado a `Cpu` en llamadas y retornos, `goto` para saltos locales): una función C por función descubierta, con los registros ARM como variables locales (o una estructura `cpu`) y los indicadores N, Z, C, V explícitos y perezosos. Cuidar el rendimiento en Android (TinyCC en el móvil, como en alttp-recomp).
-- [ ] **ARM y Thumb** (Thumb hecho en el spike, falta ARM): ejecución condicional de ARM; los cambios de modo con `BX` son llamadas o saltos entre funciones de estilo distinto.
-- [ ] **Saltos indirectos**: despacho por dirección contra una tabla de funciones y bloques descubiertos, con un **respaldo** (intérprete ARM/Thumb) si la dirección no está, como hace `mstan/gbarecomp`; contar y registrar los fallos para ir ampliando el análisis.
-- [ ] **Memoria**: los accesos a ROM, EWRAM, IWRAM, E/S, paleta, VRAM y OAM pasan por funciones de lectura/escritura del runtime (los de E/S y VRAM tienen efectos); los de EWRAM/IWRAM conviene inlinearlos.
-- [ ] **Instrucciones con efectos de memoria raros**: `SWP`, `LDM/STM` con `^`, `LDR` sin alinear (rotación), `STR` de PC, accesos de byte a VRAM (se ignoran en parte), `MSR`/`MRS` y los cambios de modo del procesador (IRQ, SVC, SYS: bancos de registros).
-- [ ] **Tiempo**: la GBA no tiene un contador de ciclos observable, pero el juego depende de VBlank/HBlank, temporizadores y DMA; decidir si se cuentan los ciclos (aproximados) o se avanza por eventos.
+- [x] **ARM y Thumb** (Thumb hecho en el spike, falta ARM): ejecución condicional de ARM; los cambios de modo con `BX` son llamadas o saltos entre funciones de estilo distinto.
+- [x] **Saltos indirectos**: despacho por dirección contra una tabla de funciones y bloques descubiertos, con un **respaldo** (intérprete ARM/Thumb) si la dirección no está, como hace `mstan/gbarecomp`; contar y registrar los fallos para ir ampliando el análisis.
+- [x] **Memoria**: los accesos a ROM, EWRAM, IWRAM, E/S, paleta, VRAM y OAM pasan por funciones de lectura/escritura del runtime (los de E/S y VRAM tienen efectos); los de EWRAM/IWRAM conviene inlinearlos.
+- [x] **Instrucciones con efectos de memoria raros**: `SWP`, `LDM/STM` con `^`, `LDR` sin alinear (rotación), `STR` de PC, accesos de byte a VRAM (se ignoran en parte), `MSR`/`MRS` y los cambios de modo del procesador (IRQ, SVC, SYS: bancos de registros).
+- [x] **Tiempo**: la GBA no tiene un contador de ciclos observable, pero el juego depende de VBlank/HBlank, temporizadores y DMA; decidir si se cuentan los ciclos (aproximados) o se avanza por eventos.
 - [x] **Una prueba contra el original** (hecha con Unicorn, `tools/spike_diff.py`, no mGBA): compara registros, N Z C V y EWRAM/IWRAM tras ejecutar cada función. Límite: Unicorn no rota los accesos sin alinear. Falta una prueba contra un emulador de GBA completo (mGBA) para E/S, BIOS y temporización.
 
 ## 3. Runtime
 
 En orden de aparición para llegar al título y a la partida:
 
-- [ ] **Mapa de memoria** y espejos; BIOS de 16 KiB vacía o propia (no se redistribuye la oficial).
-- [ ] **BIOS**: decidir entre HLE (propia, en el runtime) o recompilar la BIOS real, que no se puede repartir; la HLE es lo razonable. Llamadas que usa *Minish Cap* (SWI): `0` SoftReset, `1` RegisterRamReset, `3` Stop?, `5` VBlankIntrWait, `6` Div, `8` Sqrt, `11` CpuSet, `12` CpuFastSet, `14` BgAffineSet?, `15` ObjAffineSet, `17`/`18` descompresión LZ77, `25` SoundBias/SoundDriver..., y las de descompresión Huffman/RL si aparecen. Comprobar cada número con el desensamblado.
-- [ ] **Interrupciones**: IME/IE/IF, VBlank, HBlank, temporizadores, DMA, teclado, serie; el manejador de la ROM se llama al entrar en la IRQ (la BIOS real lo llama desde `0x03007FFC`).
-- [ ] **DMA** 0 a 3 (inmediato, VBlank, HBlank, sonido FIFO).
-- [ ] **Temporizadores** 0 a 3 (el sonido directo los usa para el ritmo de muestreo).
-- [ ] **PPU**: modos 0 a 2 (el juego usa sobre todo el 0), fondos con scroll, afines, sprites (normales, afines, doble tamaño), prioridades, mosaico, mezcla (alfa y brillo), ventanas, paletas, 15 bits de color. Primero por líneas, con efectos por línea (HBlank DMA/IRQ).
-- [ ] **Sonido**: el juego lleva su propio motor M4A (código en la ROM y en IWRAM) que escribe en los registros de DMA directo A/B y en los 4 canales PSG; el runtime solo debe emular el hardware (FIFO, temporizadores, PSG, mezcla a 32768 Hz / 48 kHz).
+- [x] **Mapa de memoria** y espejos; BIOS de 16 KiB vacía o propia (no se redistribuye la oficial).
+- [x] **BIOS**: decidir entre HLE (propia, en el runtime) o recompilar la BIOS real, que no se puede repartir; la HLE es lo razonable. Llamadas que usa *Minish Cap* (SWI): `0` SoftReset, `1` RegisterRamReset, `3` Stop?, `5` VBlankIntrWait, `6` Div, `8` Sqrt, `11` CpuSet, `12` CpuFastSet, `14` BgAffineSet?, `15` ObjAffineSet, `17`/`18` descompresión LZ77, `25` SoundBias/SoundDriver..., y las de descompresión Huffman/RL si aparecen. Comprobar cada número con el desensamblado.
+- [x] **Interrupciones**: IME/IE/IF, VBlank, HBlank, temporizadores, DMA, teclado, serie; el manejador de la ROM se llama al entrar en la IRQ (la BIOS real lo llama desde `0x03007FFC`).
+- [x] **DMA** 0 a 3 (inmediato, VBlank, HBlank, sonido FIFO).
+- [x] **Temporizadores** 0 a 3 (el sonido directo los usa para el ritmo de muestreo).
+- [x] **PPU**: modos 0 a 2 (el juego usa sobre todo el 0), fondos con scroll, afines, sprites (normales, afines, doble tamaño), prioridades, mosaico, mezcla (alfa y brillo), ventanas, paletas, 15 bits de color. Primero por líneas, con efectos por línea (HBlank DMA/IRQ).
+- [x] **Sonido**: el juego lleva su propio motor M4A (código en la ROM y en IWRAM) que escribe en los registros de DMA directo A/B y en los 4 canales PSG; el runtime solo debe emular el hardware (FIFO, temporizadores, PSG, mezcla a 32768 Hz / 48 kHz).
 - [x] **Guardado**: EEPROM de 512 B o 8 KiB (se detecta por la longitud de la primera petición DMA; *Minish Cap* usa 8 KiB, direcciones de 14 bits); `runtime/gba_save.c` escribe `<rom>.sav` tras cada escritura. Las lecturas directas de la CPU en `0x0D000000` devuelven el estado de la EEPROM (el juego las usa para esperar el fin de la escritura). Comprobado: se crea una partida («AAAAAA»), se guarda y reaparece al arrancar de nuevo.
 - [x] **Entrada** (hecha en `runtime/play.c`: teclado y mando SDL2): teclado y mando (reutilizar el mapeo de snes-recomp, que ya trae mando, táctil y Android); `KEYINPUT`, `KEYCNT`.
 - [~] **Ventana, vídeo y audio**: ventana y vídeo hechos (`runtime/play.c`, `tools/build_play.sh`: SDL2, escalado entero, 59,7275 Hz, Tab = avance rápido, F11, F12 = captura); falta el audio y la pantalla ancha.
@@ -69,22 +71,22 @@ En orden de aparición para llegar al título y a la partida:
 
 ## 4. Herramientas, pruebas y empaquetado
 
-- [ ] **Línea de órdenes**: `gba-port` como `snes-port` (construye desde la ROM del usuario, caché por CRC32, lanza), y un lanzador de ventana.
-- [ ] **Ejecución sin ventana** (`headless`) con `--press`, `--poke`, `--screenshot` y `--dump`, igual que en snes-recomp, para probar sin mirar.
-- [ ] **`scan`** equivalente al de snes-recomp: falla si lo que se sube lleva bytes de la ROM; usar antes de cada push (hoy los repos solo se apoyan en `.gitignore`).
-- [ ] **`check.ps1` / `check.sh`** en el repositorio del juego.
-- [ ] **Paquetes**: Windows, Linux (CI) y APK, con el mismo esquema de versiones y `SHA256SUMS`; actualizador del motor en el repositorio del juego (`update-engine.ps1`).
-- [ ] **Compilador del lado del usuario**: TinyCC en Windows y en el móvil, gcc/clang en Linux, como en alttp-recomp.
-- [ ] **Documentación**: README, CONTRIBUTING, un `docs\` con el formato del perfil y el diseño del runtime.
-- [ ] **Licencia y legal**: MIT; no se copia código de `mstan/gbarecomp`, `999sian/tmc` ni `zeldaret/tmc` (sin licencia clara); de la decompilación, como mucho nombres de símbolos con cuidado. Nunca la ROM ni la BIOS oficial en los repos. Pasar los repos a públicos cuando haya algo que enseñar y el `scan` esté listo.
+- [x] **Línea de órdenes**: `gba-port` como `snes-port` (construye desde la ROM del usuario, caché por CRC32, lanza), y un lanzador de ventana.
+- [x] **Ejecución sin ventana** (`headless`) con `--press`, `--poke`, `--screenshot` y `--dump`, igual que en snes-recomp, para probar sin mirar.
+- [x] **`scan`** equivalente al de snes-recomp: falla si lo que se sube lleva bytes de la ROM; usar antes de cada push (hoy los repos solo se apoyan en `.gitignore`).
+- [x] **`check.ps1` / `check.sh`** en el repositorio del juego.
+- [~] **Paquetes**: Windows, Linux (CI) y APK, con el mismo esquema de versiones y `SHA256SUMS`; actualizador del motor en el repositorio del juego (`update-engine.ps1`). *(2026-11-24: Windows y Linux hechos; el APK está sin firmar ni publicado.)*
+- [x] **Compilador del lado del usuario**: TinyCC en Windows y en el móvil, gcc/clang en Linux, como en alttp-recomp.
+- [x] **Documentación**: README, CONTRIBUTING, un `docs\` con el formato del perfil y el diseño del runtime.
+- [x] **Licencia y legal**: MIT; no se copia código de `mstan/gbarecomp`, `999sian/tmc` ni `zeldaret/tmc` (sin licencia clara); de la decompilación, como mucho nombres de símbolos con cuidado. Nunca la ROM ni la BIOS oficial en los repos. Pasar los repos a públicos cuando haya algo que enseñar y el `scan` esté listo.
 
 ## 5. Juego: The Minish Cap
 
 Detalle en `..\minishcap-recomp\plan.md`. Resumen:
 
-- [ ] Que el motor lea el perfil; completar los *overlays* y las tablas conocidas.
-- [ ] Llegar a ver el título, luego una partida jugable.
-- [ ] Mejoras de calidad de vida (apagadas por defecto, sin romper la dificultad), pantalla ancha, traducción propia al español del texto, menú del port con estilo propio.
+- [x] Que el motor lea el perfil; completar los *overlays* y las tablas conocidas.
+- [x] Llegar a ver el título, luego una partida jugable.
+- [~] Mejoras de calidad de vida (apagadas por defecto, sin romper la dificultad), pantalla ancha, traducción propia al español del texto, menú del port con estilo propio. *(2026-11-24: español y opciones propias hechas; pantalla ancha descartada por ahora.)*
 - [ ] Probar con el mando y con el móvil (Galaxy S25 Ultra por USB, como con alttp).
 
 ## Pendientes de Android
