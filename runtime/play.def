@@ -1,0 +1,23 @@
+LIBRARY play.exe
+EXPORTS
+rd32
+rd16
+rd8
+rdsh
+rdsb
+rt_mrs
+rt_msr
+rt_mrs_spsr
+rt_msr_spsr
+rt_yield
+rt_state_point
+wr32
+wr16
+wr8
+rt_untranslated
+rt_swi
+rt_missing
+rt_budget
+rt_state_req
+rt_site
+rt_rom_len

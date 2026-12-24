@@ -2,7 +2,7 @@
 //!   gba-port                          the launcher window (Windows): choose the ROM once, then Play
 //!                                     (Linux without a terminal: zenity/kdialog dialogs; `--choose-rom` asks again)
 //!   gba-port <rom.gba> [--games DIR] [--cache DIR] [--no-launch] [--choose-rom] [--language es|en|default] [-- <player args>]
-//!   gba-port --build-player [--games DIR]   makes player/<id>/play with the C compiler of the machine (Linux; for packages)
+//!   gba-port --build-player [--games DIR]   makes player/<id>/play with the C compiler of the machine (Windows: MinGW-w64 gcc; for packages)
 //! Without a ROM in a terminal it plays the last one. Exit codes: 0 ok, 1 failed, 2 usage, 3 unknown ROM,
 //! 4 no compiler or SDL2, 5 build failed.
 //! On Windows the program belongs to the windows subsystem (no console on a double click); started from a terminal it

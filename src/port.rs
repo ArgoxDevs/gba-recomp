@@ -117,7 +117,14 @@ pub fn cache_dir() -> PathBuf {
 
 const RUNTIME: &[&str] = &["gba_cpu.c", "gba_bus.c", "gba_sys.c", "gba_ppu.c", "gba_apu.c", "gba_state.c", "gba_save.c", "gba_bios.c", "play.c"];
 
-const HEADERS: &[&str] = &["gba_rt.h", "gba_sys.h", "gba_interp.h", "play_menu.h", "play_ui.h", "play_touch.h", "play_edit.h", "game_so.c"];
+const HEADERS: &[&str] = &["gba_rt.h", "gba_sys.h", "gba_interp.h", "play_menu.h", "play_ui.h", "play_touch.h", "play_edit.h", "game_so.c", "game_dll.c", "play.def"];
+
+/// Is there a precompiled player for this system?
+const HAS_PLAYER: bool = cfg!(any(target_os = "linux", windows));
+
+/// The generated code of a game, next to its player.
+const GAME_LIB: &str = if cfg!(windows) { "game.dll" } else { "game.so" };
+const SDL_LIB: &str = if cfg!(windows) { "SDL2.dll" } else { "libSDL2-2.0.so.0" };
 
 /// The C that a player is made of: the runtime and the game's own files.
 fn player_sources(root: &Path, game: &Game) -> Vec<u8> {
@@ -151,10 +158,10 @@ pub fn version_tag(root: &Path, engine: &Path, game: &Game) -> String {
     format!("{:08x}", crc32(&buf))
 }
 
-/// The precompiled player of a game, `player/<id>/play`, when it was made from the C that is here now (its `tag` file says so).
+/// The precompiled player of a game, `player/<id>/play` (`play.exe`), when it was made from the C that is here now (its `tag` file says so).
 /// `GBA_PORT_PLAYER=0` ignores it.
 pub fn prebuilt_player(root: &Path, game: &Game) -> Option<PathBuf> {
-    if !cfg!(target_os = "linux") || std::env::var_os("GBA_PORT_PLAYER").is_some_and(|v| v == "0") {
+    if !HAS_PLAYER || std::env::var_os("GBA_PORT_PLAYER").is_some_and(|v| v == "0") {
         return None;
     }
     let dir = root.join("player").join(&game.id);
@@ -163,23 +170,30 @@ pub fn prebuilt_player(root: &Path, game: &Game) -> Option<PathBuf> {
     (tag.trim() == format!("{:08x}", crc32(&player_sources(root, game))) && exe.is_file()).then_some(exe)
 }
 
-/// Makes `player/<id>/play` with the machine's C compiler (`CC`, else `cc`), for the package or for development.
+/// Makes `player/<id>/play` with the machine's C compiler (`CC`, else `cc`; on Windows, a MinGW-w64 `gcc`), for the package or for
+/// development.
 pub fn build_player(root: &Path, game: &Game) -> Result<PathBuf, String> {
-    if !cfg!(target_os = "linux") {
-        return Err("the precompiled player is only for Linux for now".into());
+    if !HAS_PLAYER {
+        return Err("there is no precompiled player for this system".into());
     }
     let sdl = find_sdl2(root).ok_or("SDL2 development files not found")?;
-    let lib = sdl_library(&sdl).ok_or("libSDL2-2.0.so.0 not found")?;
+    let lib = if cfg!(windows) { sdl.join("lib").join("x64").join(SDL_LIB) } else { sdl_library(&sdl).ok_or("libSDL2-2.0.so.0 not found")? };
     let dir = root.join("player").join(&game.id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let _ = std::fs::remove_file(dir.join("tag"));
     let rt = root.join("runtime");
-    let mut cmd = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
-    cmd.args(["-O2", "-fwrapv", "-fno-strict-aliasing", "-w", "-s", "-rdynamic", "-Wl,-rpath,$ORIGIN", "-DRT_GAME_SO"]);
+    let mut cmd = Command::new(std::env::var_os("CC").unwrap_or_else(|| if cfg!(windows) { "gcc" } else { "cc" }.into()));
+    cmd.args(["-O2", "-fwrapv", "-fno-strict-aliasing", "-w", "-s", "-DRT_GAME_SO"]);
+    // on Windows nothing but SDL2.dll and the C library of the system has to be there (-static: not the DLLs of MinGW)
+    cmd.args(if cfg!(windows) { &["-static"][..] } else { &["-rdynamic", "-Wl,-rpath,$ORIGIN"] });
     cmd.arg(format!("-I{}", rt.display())).arg(format!("-I{}", sdl.join("include").display())).arg(format!("-I{}", sdl.join("include").join("SDL2").display()));
     cmd.args(game_defines(game)).arg("-o").arg(dir.join(exe_name()));
     cmd.args(RUNTIME.iter().map(|f| rt.join(f))).arg(rt.join("game_so.c")).args(game_sources(game));
-    cmd.arg(&lib).args(["-lm", "-ldl", "-lpthread"]);
+    if cfg!(windows) {
+        cmd.arg(rt.join("play.def")).arg(&lib).arg("-lm");
+    } else {
+        cmd.arg(&lib).args(["-lm", "-ldl", "-lpthread"]);
+    }
     let r = cmd.output().map_err(|e| format!("{:?}: {e}", cmd.get_program()))?;
     if !r.status.success() {
         return Err(format!("compiling the player failed:\n{}", tail(&String::from_utf8_lossy(&r.stderr))));
@@ -229,11 +243,10 @@ fn mark_stack_not_executable(elf: &mut [u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// The fast way: the precompiled player and, next to it, `game.so`, the only thing TinyCC has to compile. It needs neither the
-/// headers nor the development files of the system. `dir` ends with `play`, `game.so` and the package's SDL2.
-fn assemble(root: &Path, player: &Path, tcc: &Path, gen_c: &Path, dir: &Path) -> Result<(), String> {
+/// `game.so` from the generated C. It needs neither the headers nor the development files of the system.
+fn build_so(root: &Path, tcc: &Path, gen_c: &Path, dir: &Path) -> Result<(), String> {
     let inc = dir.join("include");
-    let so = dir.join("game.so");
+    let so = dir.join(GAME_LIB);
     std::fs::create_dir_all(&inc).map_err(|e| e.to_string())?;
     std::fs::write(inc.join("stdint.h"), include_str!("../android/tcc_include/stdint.h")).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(tcc);
@@ -249,13 +262,37 @@ fn assemble(root: &Path, player: &Path, tcc: &Path, gen_c: &Path, dir: &Path) ->
     }
     let mut elf = std::fs::read(&so).map_err(|e| e.to_string())?;
     mark_stack_not_executable(&mut elf)?;
-    std::fs::write(&so, elf).map_err(|e| e.to_string())?;
+    std::fs::write(&so, elf).map_err(|e| e.to_string())
+}
+
+/// `game.dll` from the generated C (`gen.c`, in `dir`), with the headers and libraries that come with TinyCC for Windows.
+fn build_dll(root: &Path, tcc: &Path, dir: &Path) -> Result<(), String> {
+    let rt = root.join("runtime");
+    let mut cmd = Command::new(tcc);
+    cmd.current_dir(dir).arg("-shared").arg(format!("-I{}", rt.display())).args(["-I.", "-o", GAME_LIB]);
+    cmd.arg(rt.join("game_dll.c")).arg(rt.join("play.def"));
+    let r = cmd.output().map_err(|e| format!("{}: {e}", tcc.display()))?;
+    if !r.status.success() {
+        return Err(format!("compiling failed:\n{}", tail(&String::from_utf8_lossy(&r.stderr))));
+    }
+    let _ = std::fs::remove_file(dir.join("game.def")); // TinyCC writes it next to a DLL
+    Ok(())
+}
+
+/// The fast way: the precompiled player and, next to it, the generated code as a library, the only thing TinyCC has to compile.
+/// `dir` ends with `play`, `game.so` and the package's SDL2 (Windows: `play.exe`, `game.dll` and `SDL2.dll`).
+fn assemble(root: &Path, player: &Path, tcc: &Path, gen_c: &Path, dir: &Path) -> Result<(), String> {
+    if cfg!(windows) { build_dll(root, tcc, dir)? } else { build_so(root, tcc, gen_c, dir)? }
     let exe = dir.join(exe_name());
     std::fs::copy(player, &exe).map_err(|e| e.to_string())?;
-    let sdl = Path::new("lib").join("libSDL2-2.0.so.0");
-    let own = std::env::var_os("GBA_PORT_SDL2").map(PathBuf::from).into_iter().chain([root.join("sdl2")]).map(|d| d.join(&sdl)).find(|p| p.is_file());
+    let own = if cfg!(windows) {
+        find_sdl2(root).map(|d| d.join("lib").join("x64").join(SDL_LIB))
+    } else {
+        let sdl = Path::new("lib").join(SDL_LIB);
+        std::env::var_os("GBA_PORT_SDL2").map(PathBuf::from).into_iter().chain([root.join("sdl2")]).map(|d| d.join(&sdl)).find(|p| p.is_file())
+    };
     if let Some(p) = own {
-        std::fs::copy(p, dir.join("libSDL2-2.0.so.0")).map_err(|e| e.to_string())?; // else, the system's
+        std::fs::copy(p, dir.join(SDL_LIB)).map_err(|e| e.to_string())?; // else, the system's
     }
     let r = Command::new(&exe).arg("--probe").output().map_err(|e| e.to_string())?;
     if !r.status.success() {
@@ -409,7 +446,7 @@ pub fn build(o: &Options, ui: &dyn Ui) -> Result<(PathBuf, Game), Failure> {
                 }
                 Err(e) => ui.status(&format!("The precompiled player does not work here ({}); building everything...", e.trim())),
             }
-            for f in ["game.so", exe_name(), "libSDL2-2.0.so.0"] {
+            for f in [GAME_LIB, exe_name(), SDL_LIB] {
                 let _ = std::fs::remove_file(tmp.join(f));
             }
         }
@@ -619,7 +656,7 @@ volume=60
         std::fs::write(root.join("player/x").join(exe_name()), "").unwrap();
         assert!(prebuilt_player(&root, &g).is_none());
         std::fs::write(root.join("player/x/tag"), format!("{:08x}\n", crc32(&player_sources(&root, &g)))).unwrap();
-        assert_eq!(prebuilt_player(&root, &g).is_some(), cfg!(target_os = "linux"));
+        assert_eq!(prebuilt_player(&root, &g).is_some(), HAS_PLAYER);
         std::fs::write(root.join("runtime/gba_ppu.c"), "b").unwrap();
         assert!(prebuilt_player(&root, &g).is_none());
         let _ = std::fs::remove_dir_all(&root);

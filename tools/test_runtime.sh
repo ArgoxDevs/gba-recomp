@@ -12,7 +12,7 @@ $cc -Iruntime -c runtime/gba_test.c -o "$w/gba_test.o"
 $cc -Iruntime -c tools/interp_diff.c -o "$w/interp_diff.o"
 $cc -DSDL_DISABLE_IMMINTRIN_H -Iruntime -I"$sdl" -c runtime/play.c -o "$w/play.o"
 $cc -DSDL_DISABLE_IMMINTRIN_H -DRT_GAME_SO -Iruntime -I"$sdl" -c runtime/play.c -o "$w/play_so.o"
-$cc -Iruntime -c runtime/game_so.c -o "$w/game_so.o" # solo Linux
+$cc -Iruntime -c runtime/game_so.c -o "$w/game_so.o" # en Windows la prueba es tools/test_player.sh
 for t in bios state save interp; do
     $cc -Iruntime -o "$w/$t" "runtime/${t}_test.c" $rt -lm
     echo "$t: $(cd "$w" && "./$t" 2>&1 | tail -1)"

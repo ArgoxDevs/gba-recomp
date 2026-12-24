@@ -37,3 +37,20 @@ jobs:
           cd ../tinycc && ./configure --prefix="$HOME/tcc" >/dev/null && make -j"$(nproc)" >/dev/null && make install >/dev/null
       - name: Pruebas C y compilación con TinyCC
         run: tools/test_runtime.sh "$HOME/tcc/bin/tcc"
+      - name: Reproductor precompilado (ROM sintética)
+        run: cargo build --release && GBA_PORT_CC="$HOME/tcc/bin/tcc" tools/test_player.sh
+
+  # con el TinyCC y el SDL2 del paquete de Windows (los de alttp-recomp, de donde los toma release.ps1) y el gcc de MinGW-w64 del equipo
+  reproductor-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+      - name: TinyCC y SDL2
+        shell: bash
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/ArgoxDevs/alttp-recomp ../alttp-recomp
+          git -C ../alttp-recomp sparse-checkout set sdl2 toolchain
+      - name: Reproductor precompilado (ROM sintética)
+        shell: bash
+        run: gcc --version | head -1 && tools/test_player.sh
