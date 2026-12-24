@@ -38,8 +38,9 @@ add_library(gbagen STATIC IMPORTED)
 set_target_properties(gbagen PROPERTIES IMPORTED_LOCATION ${GBA_GEN_LIB})
 
 set(RT ${GBA_RECOMP_DIR}/runtime)
+file(GLOB GAME_C ${GBA_GAME_DIR}/*.c) # todo el C propio del juego, como hace gba-port
 add_library(main SHARED android_main.c ${RT}/play.c ${RT}/gba_cpu.c ${RT}/gba_bus.c ${RT}/gba_sys.c ${RT}/gba_ppu.c ${RT}/gba_apu.c
-    ${RT}/gba_state.c ${RT}/gba_save.c ${RT}/gba_bios.c ${GBA_GAME_DIR}/text.c ${GBA_GAME_DIR}/options.c)
+    ${RT}/gba_state.c ${RT}/gba_save.c ${RT}/gba_bios.c ${GAME_C})
 target_include_directories(main PRIVATE ${RT} ${SDL2_DIR}/include ${TINYCC_DIR})
 target_compile_definitions(main PRIVATE RT_GAME RT_GAME_OPTS)
 # play.c define main: lo renombramos para que la entrada sea SDL_main (android_main.c)
