@@ -16,3 +16,5 @@ for t in bios state save interp; do
     echo "$t: $(cd "$w" && "./$t" 2>&1 | tail -1)"
     (cd "$w" && "./$t" >/dev/null 2>&1)
 done
+$cc -Iruntime -o "$w/ppu" tools/ppu_check.c -lm
+"$w/ppu" 300
