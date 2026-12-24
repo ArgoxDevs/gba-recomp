@@ -20,10 +20,13 @@ Volver a [plan.md](../plan.md). Análisis del 2026-12-24. Meta del dueño: un po
 
 ## 1. Que no falle (rama `robustez`)
 
-- [ ] CI del motor: pruebas de Rust, compilación de todo el runtime (también `play.c`) y pruebas C.
-- [ ] Guardado seguro: escritura atómica del `.sav` y copia de la sesión anterior.
-- [ ] Estados guardados por secciones con etiqueta y tamaño; seguir leyendo los del formato 1.
-- [ ] Intérprete ARM/Thumb de respaldo: una dirección sin traducir se interpreta y se anota, en vez de cerrar el juego.
+- [x] CI del motor (`.github/workflows/ci.yml`, `tools/test_runtime.sh`): pruebas de Rust en Linux y Windows, compilación de todo el runtime (también `play.c`) y pruebas C con GCC y TinyCC. Sin estrenar en GitHub hasta el primer push.
+- [x] Guardado seguro (`runtime/gba_save.c`, `save_test.c`): el `.sav` se sustituye entero al final del fotograma que guarda; `<rom>.sav.bak` es la partida con la que empezó la sesión y se usa si el `.sav` está cortado.
+- [x] Estados guardados por secciones (formato 2, `runtime/gba_state.c`); los del formato 1 se siguen leyendo (comprobado con un estado del motor anterior: misma memoria 300 fotogramas después). Un motor anterior no lee los nuevos.
+- [x] Intérprete ARM/Thumb de respaldo (`runtime/gba_interp.h`): una dirección sin traducir se interpreta, en vez de cerrar el juego, y se anota en `saves/<rom>.roots.txt`; esas líneas se copian a `dynamic_roots.txt` del juego. `run_headless` sigue parando ahí (lo necesita `tools/complete.sh`) salvo con `--interpret`.
+  - Contra el código traducido (`tools/interp_diff.c`): 0 diferencias en unos 199 000 casos con 6 semillas; unas 6400 de las 7193 funciones con algún caso comparado en cada una. Se descartan los casos que no terminan, los que saltan a direcciones sin traducir y los que escriben sobre código.
+  - *Minish Cap* sin sus 93 raíces dinámicas: memoria idéntica a la versión normal tras 9000 fotogramas. Interpretado entero: misma imagen final, con otra temporización.
+  - Límite: un punto de estado guardado (`[resume]`) dentro de código interpretado no se atiende.
 
 ## 2. Reproductor nativo por sistema
 
