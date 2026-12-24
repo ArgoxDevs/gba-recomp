@@ -2,6 +2,8 @@
 *.gba
 *.srm
 *.sav
+*.sav.*
+*.roots.txt
 *.sst
 /roms/
 /out/

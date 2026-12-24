@@ -91,8 +91,14 @@ void apu_timer_overflow(int t, u32 n, u32 cycles);
 void apu_advance(u32 cycles);
 void sys_dma_fifo(int x);
 
+/* bus.c: jumps to code that was not translated. By default it is interpreted and the address goes (once) to stderr and to the file
+   rt_roots_path, in the format of the profile's roots file; with rt_strict the program stops there (tools/complete.sh needs that) */
+extern int rt_strict;
+extern char rt_roots_path[512];
+
 /* save.c */
 void save_init(const char *path);
+void save_flush(void);             /* writes the save file if the game changed it (every frame, before a pause and at exit) */
 void eeprom_write_bits(const uint8_t *bits, u32 n);
 u32 eeprom_read_bit(void);
 

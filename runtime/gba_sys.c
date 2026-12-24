@@ -180,6 +180,7 @@ static void sys_step_line(Cpu *c, int deliver) {
         cur_line = 0;
         ppu_frame_done();
         sys_frames++;
+        save_flush();
 #ifdef RT_GAME_OPTS
         game_frame();
 #endif
