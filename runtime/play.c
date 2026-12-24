@@ -363,6 +363,8 @@ int main(int argc, char **argv) {
             }
         }
         save_init(sav);
+        /* the addresses that the game reaches and the profile lacks: for games/<id>/dynamic_roots.txt */
+        snprintf(rt_roots_path, sizeof rt_roots_path, "%s.roots.txt", state_base);
     }
 #ifdef __ANDROID__
     if (state_base[0]) {

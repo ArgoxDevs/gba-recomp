@@ -217,7 +217,33 @@ void wr32(u32 a, u32 v) {
 }
 
 
-void rt_untranslated(Cpu *c, u32 addr) { (void)c; fprintf(stderr, "untranslated function 0x%08X\n", addr); }
 u32 rt_site;
-void rt_missing(Cpu *c, u32 target) { (void)c; fprintf(stderr, "jump to 0x%08X from 0x%08X, not a translated function\n", target, rt_site); fflush(stderr); exit(4); }
+int rt_strict;
+char rt_roots_path[512];
+
+/* says where the game went, once per address: these are the roots that the profile lacks */
+void rt_note_missing(u32 target) {
+    static u32 seen[512]; static int n;
+    for (int i = 0; i < n; i++) if (seen[i] == target) return;
+    if (n < 512) seen[n++] = target; else return;
+    fprintf(stderr, "jump to 0x%08X from 0x%08X, not a translated function\n", target, rt_site); fflush(stderr);
+    if (!rt_roots_path[0] || rt_strict) return;
+    /* the file keeps the addresses of earlier sessions: do not repeat them */
+    char line[64];
+    FILE *f = fopen(rt_roots_path, "r");
+    if (f) {
+        int have = 0;
+        while (!have && fgets(line, sizeof line, f)) have = (u32)strtoul(line, NULL, 16) == target;
+        fclose(f);
+        if (have) return;
+    }
+    f = fopen(rt_roots_path, "a");
+    if (f) { fprintf(f, "%08X\n", target); fclose(f); }
+}
+void rt_missing(Cpu *c, u32 target) {
+    rt_note_missing(target);
+    if (rt_strict) exit(4);
+    rt_interpret(c, target);
+}
+void rt_untranslated(Cpu *c, u32 addr) { rt_missing(c, addr); }
 void rt_swi(Cpu *c, u32 n) { bios_swi(c, n); }

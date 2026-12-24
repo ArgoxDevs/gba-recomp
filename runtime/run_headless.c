@@ -1,6 +1,7 @@
 /* Runs the recompiled game without a window: the entry point, a number of frames, then a summary of the state.
      run <rom.gba> [frames] [--press KEY@FRAME[+LEN]]... [--shot file.ppm] [--shot-at FRAME:file.ppm]... [--dump-at FRAME]
      [--script file] (lines "KEY FRAME [LEN]") [--watch N] (every N frames: hashes of VRAM, OAM, EWRAM)
+     [--interpret] (go on, as the player does, when the game jumps to code that was not translated)
    Keys: a b select start right left up down r l. */
 #include "gba_sys.h"
 #include <setjmp.h>
@@ -152,6 +153,7 @@ int main(int argc, char **argv) {
     fclose(f);
     rt_game_start(argc, argv);
     sys_max_frames = 60;
+    rt_strict = 1; /* stop at an address that was not translated: tools/complete.sh adds it to the roots */
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--rewind-test") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &rw_from, &rw_steps) != 2) return 2; rt_rewind_verify = 1; continue; }
         if ((!strcmp(argv[i], "--save-state") || !strcmp(argv[i], "--load-state")) && i + 1 < argc && n_states < 8) {
@@ -166,6 +168,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--romstat") && i + 1 < argc) { sscanf(argv[++i], "%u:%u", &stat_from, &stat_to); continue; }
 #endif
         if ((!strcmp(argv[i], "--game-dir") || !strcmp(argv[i], "--language") || !strcmp(argv[i], "--game-opt")) && i + 1 < argc) { i++; continue; }
+        if (!strcmp(argv[i], "--interpret")) { rt_strict = 0; continue; }
         if (!strcmp(argv[i], "--watch") && i + 1 < argc) { watch_every = (u32)atoi(argv[++i]); continue; }
         if (!strcmp(argv[i], "--script") && i + 1 < argc) {
             /* one press per line: KEY FRAME [LEN] */

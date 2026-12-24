@@ -66,3 +66,4 @@ u32 rdsb(u32 a) { return (u32)(s32)(int8_t)rd8(a); }
 u32 rt_site;
 int rt_budget = 0x7FFFFFFF;
 void rt_yield(Cpu *c) { (void)c; rt_budget = 0x7FFFFFFF; }
+void rt_note_missing(u32 target) { (void)target; }
