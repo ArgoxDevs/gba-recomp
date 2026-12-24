@@ -33,7 +33,7 @@ int rt_known(u32 t) { return gen_known(t); }
 extern void rt_untranslated(Cpu *c, u32 addr);
 #define SYM(x) {#x, (void *)&x}
 static const struct { const char *name; void *addr; } rt_symbols[] = {
-    SYM(rd8), SYM(rd16), SYM(rd32), SYM(rdsb), SYM(rdsh), SYM(wr8), SYM(wr16), SYM(wr32), SYM(rt_budget), SYM(rt_site), SYM(rt_state_req),
+    SYM(rd8), SYM(rd16), SYM(rd32), SYM(rdsb), SYM(rdsh), SYM(wr8), SYM(wr16), SYM(wr32), SYM(rt_budget), SYM(rt_site), SYM(rt_open), SYM(rt_state_req),
     SYM(rt_state_point), SYM(rt_mrs), SYM(rt_msr), SYM(rt_mrs_spsr), SYM(rt_msr_spsr), SYM(rt_swi), SYM(rt_yield), SYM(rt_missing),
     SYM(rt_untranslated), {NULL, NULL}};
 

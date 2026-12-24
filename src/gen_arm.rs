@@ -152,7 +152,12 @@ pub fn function(rom: &Rom, d: &Discovery, entry: u32, calls: &mut BTreeSet<u32>)
                 write!(s, "STORE(); rt_site = 0x{pc:08X}u; rt_dispatch(c, {}); return;", r(rm)).unwrap();
             }
         } else {
-            match (w >> 25) & 7 {
+            let class = (w >> 25) & 7;
+            let load = if class == 0 { w & 0x90 == 0x90 && w & 0x60 != 0 && sbit || w & 0x0FB0_0FF0 == 0x0100_0090 } else { matches!(class, 0b010..=0b100) && sbit };
+            if load && rn != 13 && rn != 15 {
+                write!(s, "OB(0x{:08X}u); ", rom.read32(pc + 8).unwrap_or(0)).unwrap(); // see OB in gba_rt.h
+            }
+            match class {
                 0b000 | 0b001 => {
                     let imm = w & (1 << 25) != 0;
                     if !imm && w & 0x90 == 0x90 {

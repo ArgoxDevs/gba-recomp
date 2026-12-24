@@ -25,6 +25,7 @@ void sys_init(Cpu *c) {
     c->bank_sp[0x13] = 0x03007FE0; /* SVC */
     io_set16(IO_DISPCNT, 0x0080);  /* forced blank */
     io_set16(IO_KEYINPUT, 0x3FF);
+    rt_bios_bus = 0xE129F000u;
 }
 
 void sys_raise(u32 mask) { io_set16(IO_IF, io_get16(IO_IF) | mask); }
@@ -41,8 +42,10 @@ void sys_run_irq(Cpu *c) {
     rt_msr(c, 1, 0x92); /* IRQ mode: banks sp and lr */
     c->r[0] = 0x04000000;
     c->r[14] = 0;
+    rt_bios_bus = 0xE25EF004u;
     rt_dispatch(c, handler);
     *c = saved;
+    rt_bios_bus = 0xE55EC002u;
     in_irq = 0;
 }
 
@@ -70,7 +73,10 @@ static void dma_run(int ch) {
         n = 0;
     }
     for (u32 i = 0; i < n; i++) {
-        if (w32) wr32(dst, rd32(src)); else wr16(dst, rd16(src));
+        /* the DMA cannot read below 0x02000000: it writes again the last thing that it read */
+        static u32 last;
+        if (src >= 0x02000000u) last = w32 ? rd32(src) : rd16(src) * 0x10001u;
+        if (w32) wr32(dst, last); else wr16(dst, last & 0xFFFF);
         dst += dstc == 1 ? -step : (dstc == 2 ? 0 : step);
         src += srcc == 1 ? -step : (srcc == 2 ? 0 : step);
     }

@@ -18,6 +18,7 @@ rt_untranslated
 rt_swi
 rt_missing
 rt_budget
+rt_open
 rt_state_req
 rt_site
 rt_rom_len

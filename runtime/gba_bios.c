@@ -16,6 +16,7 @@ int rt_reset_armed;
 static void cpu_set(Cpu *c, int fast) {
     u32 src = c->r[0], dst = c->r[1], ctl = c->r[2];
     u32 n = ctl & 0x1FFFFF, fill = (ctl >> 24) & 1, w32 = fast ? 1 : (ctl >> 26) & 1;
+    if (!(src & 0x0E000000)) return; /* the BIOS refuses to copy from itself */
     if (fast) n = (n + 7) & ~7u;
     u32 v = 0;
     if (fill) v = w32 ? rd32(src) : rd16(src);
