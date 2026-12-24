@@ -120,7 +120,7 @@ const RUNTIME: &[&str] = &["gba_cpu.c", "gba_bus.c", "gba_sys.c", "gba_ppu.c", "
 /// Changes whenever something that shapes the built game changes: the generator, the runtime, the profile and its roots.
 pub fn version_tag(root: &Path, engine: &Path, game: &Game) -> String {
     let mut buf = std::fs::read(engine).unwrap_or_default();
-    for f in RUNTIME.iter().copied().chain(["gba_rt.h", "gba_sys.h", "play_menu.h", "play_ui.h"]) {
+    for f in RUNTIME.iter().copied().chain(["gba_rt.h", "gba_sys.h", "gba_interp.h", "play_menu.h", "play_ui.h"]) {
         buf.extend(std::fs::read(root.join("runtime").join(f)).unwrap_or_default());
     }
     buf.extend(std::fs::read(&game.profile).unwrap_or_default());

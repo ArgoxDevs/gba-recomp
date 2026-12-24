@@ -8,6 +8,7 @@
 
 void sys_report(void) {}
 void rt_dispatch(Cpu *c, u32 t) { (void)c; (void)t; }
+int rt_known(u32 t) { (void)t; return 1; }
 static int total, fails;
 #define CHECK(c) do { total++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 

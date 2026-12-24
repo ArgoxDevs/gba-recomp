@@ -57,9 +57,10 @@ pub fn translate(rom: &Rom, d: &Discovery, entry: u32, resume: Option<u32>) -> G
     for (f, _) in &bodies {
         text.push_str(&format!("void {}(Cpu *c);\n", crate::gen::name(*f)));
     }
-    // the functions that are called but were not translated get a stub that the test can detect
+    // the functions that are called but were not translated get a stub: the runtime interprets them (bit 0 of the address: Thumb)
     for c in calls.iter().filter(|c| !ok.contains(c)) {
-        text.push_str(&format!("void {}(Cpu *c) {{ rt_untranslated(c, 0x{c:08X}u); }}\n", crate::gen::name(*c)));
+        let thumb = d.code.get(c).map_or(true, |x| x.0);
+        text.push_str(&format!("void {}(Cpu *c) {{ rt_untranslated(c, 0x{:08X}u); }}\n", crate::gen::name(*c), c | thumb as u32));
     }
     text.push('\n');
     for (_, b) in &bodies {
@@ -71,10 +72,23 @@ pub fn translate(rom: &Rom, d: &Discovery, entry: u32, resume: Option<u32>) -> G
     for (f, _) in &bodies {
         text.push_str(&format!("    {{ 0x{f:08X}u, {} }},\n", crate::gen::name(*f)));
     }
-    text.push_str("};\nvoid rt_dispatch(Cpu *c, u32 target) {\n    u32 t = (target & 1) ? target & ~1u : target & ~3u, lo = 0, hi = ");
-    text.push_str(&format!("{};\n", bodies.len()));
+    text.push_str(&format!("}};\nstatic int rt_find(u32 target) {{\n    int lo = 0, hi = {};\n", bodies.len()));
     text.push_str(
-        "    if (t >= 0x0A000000u && t < 0x0E000000u) t = 0x08000000u | (t & 0x01FFFFFFu); /* the ROM seen through its mirrors */\n    while (lo < hi) {\n        u32 m = (lo + hi) / 2;\n        if (rt_table[m].a == t) { rt_table[m].f(c); return; }\n        if (rt_table[m].a < t) lo = m + 1; else hi = m;\n    }\n    rt_missing(c, target);\n}\n",
+        r#"    u32 t = (target & 1) ? target & ~1u : target & ~3u;
+    if (t >= 0x0A000000u && t < 0x0E000000u) t = 0x08000000u | (t & 0x01FFFFFFu); /* the ROM seen through its mirrors */
+    while (lo < hi) {
+        int m = (lo + hi) / 2;
+        if (rt_table[m].a == t) return m;
+        if (rt_table[m].a < t) lo = m + 1; else hi = m;
+    }
+    return -1;
+}
+int rt_known(u32 target) { return rt_find(target) >= 0; }
+void rt_dispatch(Cpu *c, u32 target) {
+    int i = rt_find(target);
+    if (i >= 0) rt_table[i].f(c); else rt_missing(c, target);
+}
+"#,
     );
     text.push_str(&format!("void rt_entry(Cpu *c) {{ {}(c); }}\n", crate::gen::name(entry)));
     let list: String = bodies.iter().map(|b| format!("{:08X} {}\n", b.0, if d.code[&b.0].0 { "t" } else { "a" })).collect();

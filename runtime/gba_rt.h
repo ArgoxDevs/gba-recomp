@@ -63,8 +63,12 @@ void rt_swi(Cpu *c, u32 n);
 /* jump to the code at a run-time address (a tail call): generated, looks the address up among the translated functions */
 extern u32 rt_site; /* the address of the instruction that made the last run-time jump (for diagnostics) */
 void rt_dispatch(Cpu *c, u32 target);
-/* what rt_dispatch does when the address is not a translated function */
+int rt_known(u32 target); /* generated: 1 when there is a translated function at that address */
+/* what rt_dispatch does when the address is not a translated function: note it and interpret it (gba_interp.h) */
 void rt_missing(Cpu *c, u32 target);
+void rt_note_missing(u32 target);
+void rt_interpret(Cpu *c, u32 target); /* bit 0 of the address: Thumb */
+extern u32 rt_rom_len;
 
 #define LOAD() \
     u32 r0 = c->r[0], r1 = c->r[1], r2 = c->r[2], r3 = c->r[3], r4 = c->r[4], r5 = c->r[5], r6 = c->r[6], r7 = c->r[7], \

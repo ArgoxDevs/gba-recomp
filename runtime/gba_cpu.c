@@ -29,3 +29,6 @@ void rt_msr_spsr(Cpu *c, u32 fields, u32 v) {
     if (fields & 1) old = (old & 0xFFFFFF00u) | (v & 0xFF);
     c->spsr[m] = old;
 }
+
+/* what runs when the target of a jump was not translated */
+#include "gba_interp.h"
