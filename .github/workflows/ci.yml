@@ -1,0 +1,38 @@
+# Lo que se puede comprobar sin ROM: el generador y los lanzadores (Rust, en Linux y en Windows), que TODO el runtime compile (también
+# el reproductor, que en noviembre de 2026 estuvo roto sin que nadie lo viera) y las pruebas C, con GCC y con el TinyCC de los paquetes.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release
+
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Nada derivado de una ROM
+        run: python3 -I tools/scan.py --history
+      - name: SDL2
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-dev
+      - name: Pruebas C y compilación con GCC
+        run: tools/test_runtime.sh gcc
+      - name: TinyCC (la misma versión que los paquetes)
+        run: |
+          git clone https://github.com/TinyCC/tinycc ../tinycc
+          git -C ../tinycc checkout e23dabed
+          cd ../tinycc && ./configure --prefix="$HOME/tcc" >/dev/null && make -j"$(nproc)" >/dev/null && make install >/dev/null
+      - name: Pruebas C y compilación con TinyCC
+        run: tools/test_runtime.sh "$HOME/tcc/bin/tcc"
