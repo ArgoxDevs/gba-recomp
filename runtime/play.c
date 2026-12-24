@@ -269,7 +269,15 @@ static void on_frame(u32 frame) {
     }
 }
 
+#ifdef RT_GAME_SO
+int game_so_load(void); /* game_so.c */
+#endif
+
 int main(int argc, char **argv) {
+#ifdef RT_GAME_SO
+    if (!game_so_load()) return 9;
+    if (argc == 2 && !strcmp(argv[1], "--probe")) return 0; /* gba-port asks whether this program and its game.so work here */
+#endif
     if (argc < 2) { fprintf(stderr, "usage: play <rom.gba> [--scale N] [--window WxH] [--fullscreen] [--nolimit]\n"); return 2; }
     int scale = 4, full = 0, win_w = 0, win_h = 0;
     const char *saves_dir = NULL, *title = "gba-recomp", *cli_lang = "";

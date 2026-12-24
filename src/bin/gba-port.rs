@@ -2,6 +2,7 @@
 //!   gba-port                          the launcher window (Windows): choose the ROM once, then Play
 //!                                     (Linux without a terminal: zenity/kdialog dialogs; `--choose-rom` asks again)
 //!   gba-port <rom.gba> [--games DIR] [--cache DIR] [--no-launch] [--choose-rom] [--language es|en|default] [-- <player args>]
+//!   gba-port --build-player [--games DIR]   makes player/<id>/play with the C compiler of the machine (Linux; for packages)
 //! Without a ROM in a terminal it plays the last one. Exit codes: 0 ok, 1 failed, 2 usage, 3 unknown ROM,
 //! 4 no compiler or SDL2, 5 build failed.
 //! On Windows the program belongs to the windows subsystem (no console on a double click); started from a terminal it
@@ -25,6 +26,7 @@ fn main() {
     let mut game_args: Vec<String> = Vec::new();
     let mut language: Option<String> = None;
     let mut choose = false;
+    let mut build_player = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -33,6 +35,7 @@ fn main() {
             "--no-launch" => launch = false,
             "--language" => language = it.next().cloned(),
             "--choose-rom" => choose = true,
+            "--build-player" => build_player = true,
             "--" => game_args.extend(it.by_ref().cloned()),
             "-h" | "--help" => usage(),
             s if s.starts_with('-') => usage(),
@@ -57,6 +60,19 @@ fn main() {
         let cwd = PathBuf::from("games");
         if cwd.is_dir() { cwd } else { root.join("games") }
     });
+    if build_player {
+        let games = port::load_games(&games_dir);
+        for g in &games {
+            match port::build_player(&root, g) {
+                Ok(p) => println!("{}", p.display()),
+                Err(e) => {
+                    eprintln!("error: {}: {e}", g.id);
+                    std::process::exit(1)
+                }
+            }
+        }
+        std::process::exit(if games.is_empty() { 1 } else { 0 });
+    }
     let engine = exe.with_file_name(if cfg!(windows) { "gba-recomp.exe" } else { "gba-recomp" });
 
     #[cfg(windows)]
