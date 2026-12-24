@@ -2,6 +2,10 @@
 #ifndef GBA_RT_H
 #define GBA_RT_H
 #include <stdint.h>
+/* the data of the runtime that the generated code uses; when that code is a Windows DLL it is imported (game_dll.c) */
+#ifndef RT_DATA
+#define RT_DATA extern
+#endif
 typedef uint32_t u32;
 typedef int32_t s32;
 typedef uint64_t u64;
@@ -25,10 +29,10 @@ void rt_msr(Cpu *c, u32 fields, u32 v);
 u32 rt_mrs_spsr(Cpu *c);
 void rt_msr_spsr(Cpu *c, u32 fields, u32 v);
 /* time: a backward branch is a place where time can pass and interrupts can be taken */
-extern int rt_budget;
+RT_DATA int rt_budget;
 void rt_yield(Cpu *c);
 /* save states: the generated code of the profile's [resume] address calls rt_state_point when a request is pending */
-extern volatile int rt_state_req;
+RT_DATA volatile int rt_state_req;
 void rt_state_point(Cpu *c);
 /* a backward branch at `a`: when it has run long enough, time passes (and the site is noted for diagnostics) */
 /* optional call trace (compile with -DRT_TRACE and provide rt_enter): called at the start of every translated function */
@@ -61,14 +65,14 @@ void rt_untranslated(Cpu *c, u32 addr);
 /* BIOS call (SWI n) */
 void rt_swi(Cpu *c, u32 n);
 /* jump to the code at a run-time address (a tail call): generated, looks the address up among the translated functions */
-extern u32 rt_site; /* the address of the instruction that made the last run-time jump (for diagnostics) */
+RT_DATA u32 rt_site; /* the address of the instruction that made the last run-time jump (for diagnostics) */
 void rt_dispatch(Cpu *c, u32 target);
 int rt_known(u32 target); /* generated: 1 when there is a translated function at that address */
 /* what rt_dispatch does when the address is not a translated function: note it and interpret it (gba_interp.h) */
 void rt_missing(Cpu *c, u32 target);
 void rt_note_missing(u32 target);
 void rt_interpret(Cpu *c, u32 target); /* bit 0 of the address: Thumb */
-extern u32 rt_rom_len;
+RT_DATA u32 rt_rom_len;
 
 #define LOAD() \
     u32 r0 = c->r[0], r1 = c->r[1], r2 = c->r[2], r3 = c->r[3], r4 = c->r[4], r5 = c->r[5], r6 = c->r[6], r7 = c->r[7], \
