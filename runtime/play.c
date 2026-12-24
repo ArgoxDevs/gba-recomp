@@ -114,10 +114,7 @@ static void main_shot(void) {
     if (px && SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_ARGB8888, px, w * 4) == 0) {
         FILE *f = fopen(main_shot_path, "wb");
         if (f) {
-            fprintf(f, "P6
-%d %d
-255
-", w, h);
+            fprintf(f, "P6\n%d %d\n255\n", w, h);
             for (int i = 0; i < w * h; i++) { uint8_t q[3] = {(uint8_t)(px[i] >> 16), (uint8_t)(px[i] >> 8), (uint8_t)px[i]}; fwrite(q, 1, 3, f); }
             fclose(f);
         }
