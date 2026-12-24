@@ -21,11 +21,13 @@
 int gba_play_main(int argc, char **argv);
 int gba_gen_generate(const uint8_t *rom, size_t rom_len, const char *profile, const char *roots, const char *out_path, char *msg, size_t msg_len);
 
-/* El C generado define estas dos con otro nombre (-Drt_entry=gen_entry ...); el runtime las llama por aqui. */
+/* El C generado define estas tres con otro nombre (-Drt_entry=gen_entry ...); el runtime las llama por aqui. */
 static void (*gen_entry)(Cpu *);
 static void (*gen_dispatch)(Cpu *, u32);
+static int (*gen_known)(u32);
 void rt_entry(Cpu *c) { gen_entry(c); }
 void rt_dispatch(Cpu *c, u32 t) { gen_dispatch(c, t); }
+int rt_known(u32 t) { return gen_known(t); }
 
 /* Lo que el C generado usa del runtime */
 extern void rt_untranslated(Cpu *c, u32 addr);
@@ -129,6 +131,7 @@ int SDL_main(int argc, char **argv) {
     tcc_add_sysinclude_path(s, include);
     tcc_define_symbol(s, "rt_entry", "gen_entry");
     tcc_define_symbol(s, "rt_dispatch", "gen_dispatch");
+    tcc_define_symbol(s, "rt_known", "gen_known");
     for (int i = 0; rt_symbols[i].name; i++) tcc_add_symbol(s, rt_symbols[i].name, rt_symbols[i].addr);
     if (tcc_add_file(s, gen_c) < 0) { remove(gen_c); fail("El C del juego no compila (ver logcat)."); return 1; }
     remove(gen_c);
@@ -136,7 +139,8 @@ int SDL_main(int argc, char **argv) {
     double t2 = now_ms();
     *(void **)&gen_entry = tcc_get_symbol(s, "gen_entry");
     *(void **)&gen_dispatch = tcc_get_symbol(s, "gen_dispatch");
-    if (!gen_entry || !gen_dispatch) { fail("El juego generado no tiene punto de entrada."); return 1; }
+    *(void **)&gen_known = tcc_get_symbol(s, "gen_known");
+    if (!gen_entry || !gen_dispatch || !gen_known) { fail("El juego generado no tiene punto de entrada."); return 1; }
     LOG("preparado: generar %.0f ms, compilar y enlazar %.0f ms", t1 - t0, t2 - t1);
     progress(NULL);
 
