@@ -1,5 +1,7 @@
 # Plan de gba-recomp
 
+**Orden de trabajo vigente (2026-12-24): [docs/hoja-de-ruta.md](docs/hoja-de-ruta.md)**, con las mediciones de rendimiento y los pasos hacia el port nativo.
+
 Estado a 2026-11-10. El motor es propio y estático (Rust), hermano de `snes-recomp`; el primer juego es *The Legend of Zelda: The Minish Cap* (USA), en `..\minishcap-recomp`. Este plan lleva lo del motor; lo específico del juego está en `..\minishcap-recomp\plan.md`. Investigación y alternativas: `docs\investigacion.md`.
 
 **Revisión de casillas (2026-11-24):** se marcaron como hechas las secciones 1 a 5 que ya funcionan desde hace tiempo (perfil, generación ARM/Thumb, saltos indirectos, runtime completo, `gba-port`, ejecución sin ventana, `scan`, `check`, TinyCC, documentación y licencia). Siguen abiertas: separar código y datos, tablas de `switch` de ARM, overlays automáticos, comprobar el código generado en ejecución, el sonido a oído y la distribución de Android. Quedan por probar el mando y el móvil con el juego completo.
@@ -35,7 +37,7 @@ Spike hecho para Thumb (`src/gen.rs`, `runtime/`, `tools/spike.sh`, detalle en `
 
 - [x] **Forma del C** (decidido: registros e indicadores locales, volcado a `Cpu` en llamadas y retornos, `goto` para saltos locales): una función C por función descubierta, con los registros ARM como variables locales (o una estructura `cpu`) y los indicadores N, Z, C, V explícitos y perezosos. Cuidar el rendimiento en Android (TinyCC en el móvil, como en alttp-recomp).
 - [x] **ARM y Thumb** (Thumb hecho en el spike, falta ARM): ejecución condicional de ARM; los cambios de modo con `BX` son llamadas o saltos entre funciones de estilo distinto.
-- [x] **Saltos indirectos**: despacho por dirección contra una tabla de funciones y bloques descubiertos, con un **respaldo** (intérprete ARM/Thumb) si la dirección no está, como hace `mstan/gbarecomp`; contar y registrar los fallos para ir ampliando el análisis.
+- [~] **Saltos indirectos** (corregido el 2026-12-24: el despacho existe, pero el intérprete de respaldo no estaba hecho; ver la hoja de ruta): despacho por dirección contra una tabla de funciones y bloques descubiertos, con un **respaldo** (intérprete ARM/Thumb) si la dirección no está, como hace `mstan/gbarecomp`; contar y registrar los fallos para ir ampliando el análisis.
 - [x] **Memoria**: los accesos a ROM, EWRAM, IWRAM, E/S, paleta, VRAM y OAM pasan por funciones de lectura/escritura del runtime (los de E/S y VRAM tienen efectos); los de EWRAM/IWRAM conviene inlinearlos.
 - [x] **Instrucciones con efectos de memoria raros**: `SWP`, `LDM/STM` con `^`, `LDR` sin alinear (rotación), `STR` de PC, accesos de byte a VRAM (se ignoran en parte), `MSR`/`MRS` y los cambios de modo del procesador (IRQ, SVC, SYS: bancos de registros).
 - [x] **Tiempo**: la GBA no tiene un contador de ciclos observable, pero el juego depende de VBlank/HBlank, temporizadores y DMA; decidir si se cuentan los ciclos (aproximados) o se avanza por eventos.
@@ -50,7 +52,7 @@ En orden de aparición para llegar al título y a la partida:
 - [x] **Interrupciones**: IME/IE/IF, VBlank, HBlank, temporizadores, DMA, teclado, serie; el manejador de la ROM se llama al entrar en la IRQ (la BIOS real lo llama desde `0x03007FFC`).
 - [x] **DMA** 0 a 3 (inmediato, VBlank, HBlank, sonido FIFO).
 - [x] **Temporizadores** 0 a 3 (el sonido directo los usa para el ritmo de muestreo).
-- [x] **PPU**: modos 0 a 2 (el juego usa sobre todo el 0), fondos con scroll, afines, sprites (normales, afines, doble tamaño), prioridades, mosaico, mezcla (alfa y brillo), ventanas, paletas, 15 bits de color. Primero por líneas, con efectos por línea (HBlank DMA/IRQ).
+- [~] **PPU** (corregido el 2026-12-24: falta el mosaico): modos 0 a 2 (el juego usa sobre todo el 0), fondos con scroll, afines, sprites (normales, afines, doble tamaño), prioridades, mosaico, mezcla (alfa y brillo), ventanas, paletas, 15 bits de color. Primero por líneas, con efectos por línea (HBlank DMA/IRQ).
 - [x] **Sonido**: el juego lleva su propio motor M4A (código en la ROM y en IWRAM) que escribe en los registros de DMA directo A/B y en los 4 canales PSG; el runtime solo debe emular el hardware (FIFO, temporizadores, PSG, mezcla a 32768 Hz / 48 kHz).
 - [x] **Guardado**: EEPROM de 512 B o 8 KiB (se detecta por la longitud de la primera petición DMA; *Minish Cap* usa 8 KiB, direcciones de 14 bits); `runtime/gba_save.c` escribe `<rom>.sav` tras cada escritura. Las lecturas directas de la CPU en `0x0D000000` devuelven el estado de la EEPROM (el juego las usa para esperar el fin de la escritura). Comprobado: se crea una partida («AAAAAA»), se guarda y reaparece al arrancar de nuevo.
 - [x] **Entrada** (hecha en `runtime/play.c`: teclado y mando SDL2): teclado y mando (reutilizar el mapeo de snes-recomp, que ya trae mando, táctil y Android); `KEYINPUT`, `KEYCNT`.

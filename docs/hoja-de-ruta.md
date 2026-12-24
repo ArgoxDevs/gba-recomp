@@ -1,0 +1,48 @@
+# Hoja de ruta: port nativo que aproveche el equipo
+
+Volver a [plan.md](../plan.md). Análisis del 2026-12-24. Meta del dueño: un port nativo que use bien los componentes de cada equipo (Linux, Windows, Android...) y, encima, funciones nuevas. Aquí va el orden de trabajo del motor; lo propio de *Minish Cap* sigue en el `plan.md` de `minishcap-recomp`.
+
+## Mediciones (2026-12-24)
+
+*Minish Cap*, sin ventana, 4500 fotogramas, i5-13420H. No incluyen ventana, audio ni rebobinado.
+
+| Configuración | ms por fotograma | fps |
+|---|---|---|
+| PC hoy: runtime y juego con TinyCC | 8,72 | 115 |
+| Runtime con GCC `-O2`, juego con TinyCC | 2,44 | 410 |
+| Lo anterior y prototipo de PPU optimizada | 1,19 | 839 |
+| Todo con GCC `-O2`, PPU actual | 2,30 | 434 |
+| PC hoy, sin dibujar | 0,21 | 4674 |
+
+- El cuello de botella es la PPU (cerca del 98 % del tiempo), no el código del juego.
+- Compilar el C del juego con GCC tarda más de 3 min y apenas aporta; con TinyCC, 1,5 s. **Decisión técnica: TinyCC solo para el C del juego; el runtime y el reproductor, precompilados.** Android ya funciona así.
+- Prototipo de PPU (no está en el repositorio): lee una vez por línea los registros, las ventanas y el orden de prioridades, y usa una tabla para pasar a RGB. Imagen idéntica en 3 fotogramas comparados; falta una comparación amplia.
+
+## 1. Que no falle (rama `robustez`)
+
+- [ ] CI del motor: pruebas de Rust, compilación de todo el runtime (también `play.c`) y pruebas C.
+- [ ] Guardado seguro: escritura atómica del `.sav` y copia de la sesión anterior.
+- [ ] Estados guardados por secciones con etiqueta y tamaño; seguir leyendo los del formato 1.
+- [ ] Intérprete ARM/Thumb de respaldo: una dirección sin traducir se interpreta y se anota, en vez de cerrar el juego.
+
+## 2. Reproductor nativo por sistema
+
+- [ ] Reproductor precompilado (`-O2`) por sistema; TinyCC compila solo el C del juego (en memoria o como biblioteca). En Linux debería quitar la dependencia de `build-essential`.
+- [ ] PPU optimizada, con prueba de imagen idéntica contra la actual en muchos fotogramas; después, valorar otro hilo.
+- [ ] Mosaico (fondos y sprites): no está implementado. *Minish Cap* no lo usó en los 9000 fotogramas medidos.
+
+## 3. Aprovechar el equipo
+
+- [ ] SDL3 y su API de GPU (Vulkan, Direct3D 12, Metal): shaders CRT/LCD, escalado xBRZ.
+- [ ] VSync y pantallas de más de 60 Hz; audio de baja latencia con mejor remuestreo (hoy, orden cero); vibración del mando.
+- [ ] macOS y Steam Deck, cuando el paso 2 esté hecho.
+
+## 4. Ganchos dentro de las funciones del juego
+
+- [ ] El generador emite llamadas a C propio en direcciones que da el perfil. Hoy `game_frame()` solo actúa entre fotogramas.
+
+## 5. Funciones nuevas
+
+- Fáciles: autoguardado en PC, velocidad ajustable, capturas PNG, avisos en pantalla.
+- Con ganchos: más botones para objetos, cambio rápido de equipo, registro de Kinstones y figuras, menú de trucos (pendiente por decisión del dueño, ver el plan del juego).
+- Difícil: pantalla ancha real (el juego solo carga el mapa visible).
