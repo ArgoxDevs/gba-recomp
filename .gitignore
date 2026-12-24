@@ -4,6 +4,7 @@
 *.sav
 *.sav.*
 *.roots.txt
+/player/
 *.sst
 /roms/
 /out/

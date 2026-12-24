@@ -117,11 +117,26 @@ pub fn cache_dir() -> PathBuf {
 
 const RUNTIME: &[&str] = &["gba_cpu.c", "gba_bus.c", "gba_sys.c", "gba_ppu.c", "gba_apu.c", "gba_state.c", "gba_save.c", "gba_bios.c", "play.c"];
 
+const HEADERS: &[&str] = &["gba_rt.h", "gba_sys.h", "gba_interp.h", "play_menu.h", "play_ui.h", "play_touch.h", "play_edit.h", "game_so.c"];
+
+/// The C that a player is made of: the runtime and the game's own files.
+fn player_sources(root: &Path, game: &Game) -> Vec<u8> {
+    let mut buf = Vec::new();
+    for f in RUNTIME.iter().chain(HEADERS) {
+        buf.extend(std::fs::read(root.join("runtime").join(f)).unwrap_or_default());
+    }
+    for p in game_sources(game) {
+        buf.extend(std::fs::read(p).unwrap_or_default());
+    }
+    buf
+}
+
 /// Changes whenever something that shapes the built game changes: the generator, the runtime, the profile and its roots.
 pub fn version_tag(root: &Path, engine: &Path, game: &Game) -> String {
     let mut buf = std::fs::read(engine).unwrap_or_default();
-    for f in RUNTIME.iter().copied().chain(["gba_rt.h", "gba_sys.h", "gba_interp.h", "play_menu.h", "play_ui.h"]) {
-        buf.extend(std::fs::read(root.join("runtime").join(f)).unwrap_or_default());
+    buf.extend(player_sources(root, game));
+    if let Some(p) = prebuilt_player(root, game) {
+        buf.extend(std::fs::read(p).unwrap_or_default());
     }
     buf.extend(std::fs::read(&game.profile).unwrap_or_default());
     if let Some(dir) = game.profile.parent() {
@@ -133,10 +148,120 @@ pub fn version_tag(root: &Path, engine: &Path, game: &Game) -> String {
             }
         }
     }
-    for p in game_sources(game) {
-        buf.extend(std::fs::read(p).unwrap_or_default());
-    }
     format!("{:08x}", crc32(&buf))
+}
+
+/// The precompiled player of a game, `player/<id>/play`, when it was made from the C that is here now (its `tag` file says so).
+/// `GBA_PORT_PLAYER=0` ignores it.
+pub fn prebuilt_player(root: &Path, game: &Game) -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") || std::env::var_os("GBA_PORT_PLAYER").is_some_and(|v| v == "0") {
+        return None;
+    }
+    let dir = root.join("player").join(&game.id);
+    let tag = std::fs::read_to_string(dir.join("tag")).ok()?;
+    let exe = dir.join(exe_name());
+    (tag.trim() == format!("{:08x}", crc32(&player_sources(root, game))) && exe.is_file()).then_some(exe)
+}
+
+/// Makes `player/<id>/play` with the machine's C compiler (`CC`, else `cc`), for the package or for development.
+pub fn build_player(root: &Path, game: &Game) -> Result<PathBuf, String> {
+    if !cfg!(target_os = "linux") {
+        return Err("the precompiled player is only for Linux for now".into());
+    }
+    let sdl = find_sdl2(root).ok_or("SDL2 development files not found")?;
+    let lib = sdl_library(&sdl).ok_or("libSDL2-2.0.so.0 not found")?;
+    let dir = root.join("player").join(&game.id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let _ = std::fs::remove_file(dir.join("tag"));
+    let rt = root.join("runtime");
+    let mut cmd = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    cmd.args(["-O2", "-fwrapv", "-fno-strict-aliasing", "-w", "-s", "-rdynamic", "-Wl,-rpath,$ORIGIN", "-DRT_GAME_SO"]);
+    cmd.arg(format!("-I{}", rt.display())).arg(format!("-I{}", sdl.join("include").display())).arg(format!("-I{}", sdl.join("include").join("SDL2").display()));
+    cmd.args(game_defines(game)).arg("-o").arg(dir.join(exe_name()));
+    cmd.args(RUNTIME.iter().map(|f| rt.join(f))).arg(rt.join("game_so.c")).args(game_sources(game));
+    cmd.arg(&lib).args(["-lm", "-ldl", "-lpthread"]);
+    let r = cmd.output().map_err(|e| format!("{:?}: {e}", cmd.get_program()))?;
+    if !r.status.success() {
+        return Err(format!("compiling the player failed:\n{}", tail(&String::from_utf8_lossy(&r.stderr))));
+    }
+    std::fs::write(dir.join("tag"), format!("{:08x}\n", crc32(&player_sources(root, game)))).map_err(|e| e.to_string())?;
+    Ok(dir.join(exe_name()))
+}
+
+/// What the C is told about the game's own files.
+fn game_defines(game: &Game) -> Vec<&'static str> {
+    let own = game_sources(game);
+    let mut v = Vec::new();
+    if !own.is_empty() {
+        v.push("-DRT_GAME");
+    }
+    if own.iter().any(|f| f.file_stem().is_some_and(|n| n == "options")) {
+        v.push("-DRT_GAME_OPTS"); // games/<id>/options.c lists game_opts[] and game_frame() (see gba_sys.h)
+    }
+    v
+}
+
+/// TinyCC does not say in its libraries that the stack need not be executable (PT_GNU_STACK), and without that recent versions of
+/// glibc refuse to load them. The segment of the unwinding tables, which nothing uses here, becomes the one that says it.
+fn mark_stack_not_executable(elf: &mut [u8]) -> Result<(), String> {
+    const EH_FRAME: u32 = 0x6474_E550;
+    const STACK: u32 = 0x6474_E551;
+    let bad = || "game.so: unexpected ELF file".to_string();
+    if elf.len() < 64 || &elf[..6] != b"\x7fELF\x02\x01" {
+        return Err(bad());
+    }
+    let off = u64::from_le_bytes(elf[32..40].try_into().unwrap()) as usize;
+    let size = u16::from_le_bytes([elf[54], elf[55]]) as usize;
+    let count = u16::from_le_bytes([elf[56], elf[57]]) as usize;
+    if size != 56 || off.checked_add(size * count).is_none_or(|end| end > elf.len()) {
+        return Err(bad());
+    }
+    let kind = |elf: &[u8], i: usize| u32::from_le_bytes(elf[off + i * size..][..4].try_into().unwrap());
+    if (0..count).any(|i| kind(elf, i) == STACK) {
+        return Ok(());
+    }
+    let i = (0..count).find(|&i| kind(elf, i) == EH_FRAME).ok_or_else(bad)?;
+    let h = &mut elf[off + i * size..][..size];
+    h.fill(0);
+    h[..4].copy_from_slice(&STACK.to_le_bytes());
+    h[4] = 6; // read and write
+    h[48] = 16; // alignment
+    Ok(())
+}
+
+/// The fast way: the precompiled player and, next to it, `game.so`, the only thing TinyCC has to compile. It needs neither the
+/// headers nor the development files of the system. `dir` ends with `play`, `game.so` and the package's SDL2.
+fn assemble(root: &Path, player: &Path, tcc: &Path, gen_c: &Path, dir: &Path) -> Result<(), String> {
+    let inc = dir.join("include");
+    let so = dir.join("game.so");
+    std::fs::create_dir_all(&inc).map_err(|e| e.to_string())?;
+    std::fs::write(inc.join("stdint.h"), include_str!("../android/tcc_include/stdint.h")).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(tcc);
+    if let Some(d) = tcc_dir(tcc) {
+        cmd.arg(format!("-B{}", d.display()));
+    }
+    cmd.args(["-shared", "-nostdlib", "-nostdinc", "-Drt_entry=gen_entry", "-Drt_dispatch=gen_dispatch", "-Drt_known=gen_known"]);
+    cmd.arg(format!("-I{}", inc.display())).arg(format!("-I{}", root.join("runtime").display())).arg("-o").arg(&so).arg(gen_c);
+    let r = cmd.output().map_err(|e| format!("{}: {e}", tcc.display()))?;
+    let _ = std::fs::remove_dir_all(&inc);
+    if !r.status.success() {
+        return Err(format!("compiling failed:\n{}", tail(&String::from_utf8_lossy(&r.stderr))));
+    }
+    let mut elf = std::fs::read(&so).map_err(|e| e.to_string())?;
+    mark_stack_not_executable(&mut elf)?;
+    std::fs::write(&so, elf).map_err(|e| e.to_string())?;
+    let exe = dir.join(exe_name());
+    std::fs::copy(player, &exe).map_err(|e| e.to_string())?;
+    let sdl = Path::new("lib").join("libSDL2-2.0.so.0");
+    let own = std::env::var_os("GBA_PORT_SDL2").map(PathBuf::from).into_iter().chain([root.join("sdl2")]).map(|d| d.join(&sdl)).find(|p| p.is_file());
+    if let Some(p) = own {
+        std::fs::copy(p, dir.join("libSDL2-2.0.so.0")).map_err(|e| e.to_string())?; // else, the system's
+    }
+    let r = Command::new(&exe).arg("--probe").output().map_err(|e| e.to_string())?;
+    if !r.status.success() {
+        return Err(tail(&String::from_utf8_lossy(&r.stderr)));
+    }
+    Ok(())
 }
 
 /// The folder with a game's own files (`games/<id>/`): C that patches the ROM in memory (`*.c`), `lang/`, an icon.
@@ -256,9 +381,11 @@ pub fn build(o: &Options, ui: &dyn Ui) -> Result<(PathBuf, Game), Failure> {
     let Some(tcc) = find_tcc(&o.root) else {
         return fail(EXIT_NO_TOOLCHAIN, "no C compiler found (looked for toolchain/tcc/tcc, GBA_PORT_CC and tcc on the PATH)");
     };
-    let Some(sdl) = find_sdl2(&o.root) else {
+    let player = prebuilt_player(&o.root, game);
+    let sdl = find_sdl2(&o.root);
+    if sdl.is_none() && player.is_none() {
         return fail(EXIT_NO_TOOLCHAIN, "SDL2 development files not found (sdl2/ next to the program, or GBA_PORT_SDL2)");
-    };
+    }
     let tmp = o.cache.join(format!("build-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     if let Err(e) = std::fs::create_dir_all(&tmp) {
@@ -273,6 +400,20 @@ pub fn build(o: &Options, ui: &dyn Ui) -> Result<(PathBuf, Game), Failure> {
         if !out.status.success() {
             return Err(format!("generating the C failed:\n{}", tail(&String::from_utf8_lossy(&out.stderr))));
         }
+        if let Some(p) = &player {
+            ui.status("Compiling (a few seconds)...");
+            match assemble(&o.root, p, &tcc, &gen_c, &tmp) {
+                Ok(()) => {
+                    std::fs::remove_file(&gen_c).ok(); // generated from the ROM: not kept
+                    return Ok(());
+                }
+                Err(e) => ui.status(&format!("The precompiled player does not work here ({}); building everything...", e.trim())),
+            }
+            for f in ["game.so", exe_name(), "libSDL2-2.0.so.0"] {
+                let _ = std::fs::remove_file(tmp.join(f));
+            }
+        }
+        let sdl = sdl.ok_or("SDL2 development files not found (sdl2/ next to the program, or GBA_PORT_SDL2)")?;
         let dll_src = sdl.join("lib").join("x64").join("SDL2.dll");
         if cfg!(windows) {
             std::fs::copy(&dll_src, tmp.join("SDL2.dll")).map_err(|e| format!("SDL2.dll: {e}"))?;
@@ -304,16 +445,7 @@ pub fn build(o: &Options, ui: &dyn Ui) -> Result<(PathBuf, Game), Failure> {
         for f in RUNTIME {
             cmd.arg(rt.join(f));
         }
-        let own = game_sources(game);
-        if !own.is_empty() {
-            cmd.arg("-DRT_GAME");
-            if own.iter().any(|f| f.file_stem().is_some_and(|n| n == "options")) {
-                cmd.arg("-DRT_GAME_OPTS"); // games/<id>/options.c lists game_opts[] and game_frame() (see gba_sys.h)
-            }
-            for f in &own {
-                cmd.arg(f);
-            }
-        }
+        cmd.args(game_defines(game)).args(game_sources(game));
         cmd.arg("-lSDL2");
         if !cfg!(windows) {
             cmd.args(["-lm", "-ldl", "-lpthread"]);
@@ -457,6 +589,40 @@ volume=60
 ");
         assert_eq!(config_language(&dir), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn stack_mark() {
+        // a header with two segments: one of code and the unwinding tables
+        let mut elf = vec![0u8; 64 + 2 * 56];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[32] = 64;
+        elf[54] = 56;
+        elf[56] = 2;
+        elf[64] = 1;
+        assert!(mark_stack_not_executable(&mut elf.clone()).is_err()); // nothing to turn into the mark
+        elf[120..124].copy_from_slice(&0x6474_E550u32.to_le_bytes());
+        mark_stack_not_executable(&mut elf).unwrap();
+        assert_eq!((elf[64], &elf[120..124], elf[124]), (1, &0x6474_E551u32.to_le_bytes()[..], 6));
+        let again = elf.clone();
+        mark_stack_not_executable(&mut elf).unwrap();
+        assert_eq!(elf, again);
+        assert!(mark_stack_not_executable(&mut elf[..100]).is_err());
+    }
+    #[test]
+    fn a_player_made_from_other_sources_is_not_used() {
+        let root = std::env::temp_dir().join(format!("gba-port-player-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let g = parse_game("[game]\nid = \"x\"\ntitle = \"X\"\ncrc32 = \"1\"\n", &root.join("games/x.toml")).unwrap();
+        std::fs::create_dir_all(root.join("runtime")).unwrap();
+        std::fs::create_dir_all(root.join("player/x")).unwrap();
+        std::fs::write(root.join("runtime/gba_ppu.c"), "a").unwrap();
+        std::fs::write(root.join("player/x").join(exe_name()), "").unwrap();
+        assert!(prebuilt_player(&root, &g).is_none());
+        std::fs::write(root.join("player/x/tag"), format!("{:08x}\n", crc32(&player_sources(&root, &g)))).unwrap();
+        assert_eq!(prebuilt_player(&root, &g).is_some(), cfg!(target_os = "linux"));
+        std::fs::write(root.join("runtime/gba_ppu.c"), "b").unwrap();
+        assert!(prebuilt_player(&root, &g).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
     fn game_header() {
