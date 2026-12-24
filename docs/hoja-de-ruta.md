@@ -31,8 +31,9 @@ Volver a [plan.md](../plan.md). Análisis del 2026-12-24. Meta del dueño: un po
 ## 2. Reproductor nativo por sistema
 
 - [ ] Reproductor precompilado (`-O2`) por sistema; TinyCC compila solo el C del juego (en memoria o como biblioteca). En Linux debería quitar la dependencia de `build-essential`.
-- [ ] PPU optimizada, con prueba de imagen idéntica contra la actual en muchos fotogramas; después, valorar otro hilo.
-- [ ] Mosaico (fondos y sprites): no está implementado. *Minish Cap* no lo usó en los 9000 fotogramas medidos.
+- [x] PPU optimizada (2026-12-24, `runtime/gba_ppu.c`): baldosas enteras, orden de capas y ventanas calculados una vez por línea. Con las mismas condiciones de las mediciones de arriba: **1,8 ms por fotograma con TinyCC** (antes 9,6 en la misma tanda) y **0,6 ms con GCC `-O2`**. Otro hilo ya no hace falta.
+  - `tools/ppu_check.c` la compara con la anterior (`tools/ppu_ref.c`): 0 diferencias en 720 000 líneas aleatorias y en 13 000 fotogramas de *Minish Cap* por cada recorrido (todos por la misma zona inicial).
+- [x] Mosaico de fondos y sprites (2026-12-24), comprobado por propiedades en `tools/ppu_check.c`, no contra una consola: *Minish Cap* no lo usó en los fotogramas medidos.
 
 ## 3. Aprovechar el equipo
 
