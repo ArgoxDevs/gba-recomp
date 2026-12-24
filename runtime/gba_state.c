@@ -1,7 +1,7 @@
 /* Save states. The CPU of the recompiled game is the C call stack, which cannot be stored; so a state is taken and loaded
    only at one place of the game's main loop (the profile's [resume] address), where the whole CPU is in `Cpu` and the rest is
    memory and the little state of the other modules. The generated code calls rt_state_point there when a request is pending.
-   File: magic, the game's id (header bytes), the sizes, then the blobs in a fixed order. The game's own save (EEPROM) is not
+   In memory: the game's id (header bytes) and the blobs in a fixed order; in a file, in sections (see below). The game's own save (EEPROM) is not
    part of a state: loading one does not undo a save made in the game. */
 #include "gba_sys.h"
 #include <stdio.h>
@@ -28,24 +28,35 @@ void ppu_state(StateIO *s);
 void apu_state(StateIO *s);
 void save_state_io(StateIO *s);
 
-static const char magic[8] = {'G', 'B', 'A', 'R', 'S', 1, 0, 0};
+static const char magic[7] = {'G', 'B', 'A', 'R', 'S', 0, 0}; /* byte 5: the format */
+#define FORMAT 2
 
-static void all(StateIO *s, Cpu *c) {
-    char id[0x20];
-    if (s->save) { memcpy(id, rt_rom + 0xA0, 0x20); }
-    st_blob(s, id, sizeof id);
-    if (!s->save && memcmp(id, rt_rom + 0xA0, 0x20)) { s->err = 2; return; }
-    st_blob(s, c, sizeof *c);
+static void sec_mem(StateIO *s) {
     st_blob(s, rt_ewram, sizeof rt_ewram);
     st_blob(s, rt_iwram, sizeof rt_iwram);
     st_blob(s, rt_pal, sizeof rt_pal);
     st_blob(s, rt_vram, sizeof rt_vram);
     st_blob(s, rt_oam, sizeof rt_oam);
     st_blob(s, rt_io, sizeof rt_io);
-    sys_state(s);
-    ppu_state(s);
-    apu_state(s);
-    save_state_io(s);
+}
+static Cpu *state_cpu;
+static void sec_cpu(StateIO *s) { st_blob(s, state_cpu, sizeof *state_cpu); }
+
+/* The sections of a state, in the order of format 1 (which had no tags). `must`: without it the state makes no sense; the others keep
+   what the machine has when their size is not the one of this version (a little noise in the sound, not a lost game). */
+static const struct { char tag[5]; void (*io)(StateIO *); int must; } sections[] = {
+    {"CPU ", sec_cpu, 1}, {"MEM ", sec_mem, 1}, {"SYS ", sys_state, 1}, {"PPU ", ppu_state, 0}, {"APU ", apu_state, 0}, {"SAVE", save_state_io, 0},
+};
+#define N_SECTIONS ((int)(sizeof sections / sizeof sections[0]))
+static size_t sec_end[sizeof sections / sizeof sections[0]]; /* where each one ended in the last buffer written by all() */
+
+static void all(StateIO *s, Cpu *c) {
+    char id[0x20];
+    if (s->save) { memcpy(id, rt_rom + 0xA0, 0x20); }
+    st_blob(s, id, sizeof id);
+    if (!s->save && memcmp(id, rt_rom + 0xA0, 0x20)) { s->err = 2; return; }
+    state_cpu = c;
+    for (int i = 0; i < N_SECTIONS; i++) { sections[i].io(s); if (s->buf && s->save) sec_end[i] = s->pos; }
 }
 
 /* ---- the rewind: a history of states in memory ----
@@ -150,32 +161,81 @@ static void rewind_pop(Cpu *c) {
     }
 }
 
+/* ---- files ----
+   Format 2: "GBARS" 2 0 0, the game's id (0x20 bytes of the header), then sections (tag of 4 letters, length, data) and "END " 0.
+   Format 1: "GBARS" 1 0 0, the id and the same data without tags. */
+static void put32(FILE *f, u32 v) { uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)}; fwrite(b, 1, 4, f); }
+
+static int file_save(FILE *f, Cpu *c) {
+    uint8_t *m = malloc(STATE_MAX);
+    size_t n = m ? mem_save(c, m) : 0, at = 0x20;
+    if (n) {
+        fwrite(magic, 1, 5, f); fputc(FORMAT, f); fputc(0, f); fputc(0, f);
+        fwrite(m, 1, 0x20, f);
+        for (int i = 0; i < N_SECTIONS; i++) {
+            fwrite(sections[i].tag, 1, 4, f); put32(f, (u32)(sec_end[i] - at));
+            fwrite(m + at, 1, sec_end[i] - at, f);
+            at = sec_end[i];
+        }
+        fwrite("END ", 1, 4, f); put32(f, 0);
+    }
+    free(m);
+    return n && !ferror(f);
+}
+
+/* The whole file is read and checked against the current machine (which says the size of every section) before touching anything.
+   0 = loaded, 1 = damaged, 2 = from another game, 3 = from a version that kept other things, 4 = not a state */
+static int file_load(FILE *f, Cpu *c) {
+    uint8_t *file = malloc(STATE_MAX), *m = malloc(STATE_MAX);
+    size_t fn = 0, n = 0, pos = 0x28;
+    int r = 1, ended = 0;
+    u32 got = 0;
+    if (file && m) { fn = fread(file, 1, STATE_MAX, f); n = mem_save(c, m); }
+    if (!n) goto out;
+    if (fn < 8 || memcmp(file, magic, 5)) { r = 4; goto out; }
+    if (fn < pos) goto out;
+    if (memcmp(file + 8, rt_rom + 0xA0, 0x20)) { r = 2; goto out; }
+    if (file[5] == 1) {
+        if (fn != n + 8) goto out;
+        memcpy(m, file + 8, n);
+    } else if (file[5] == FORMAT) {
+        while (!ended && pos + 8 <= fn) {
+            u32 len = file[pos + 4] | file[pos + 5] << 8 | file[pos + 6] << 16 | (u32)file[pos + 7] << 24;
+            if (len > fn - pos - 8) goto out;
+            if (!memcmp(file + pos, "END ", 4)) ended = 1;
+            for (int i = 0; i < N_SECTIONS; i++) {
+                size_t from = i ? sec_end[i - 1] : 0x20;
+                if (memcmp(file + pos, sections[i].tag, 4) || len != sec_end[i] - from) continue;
+                memcpy(m + from, file + pos + 8, len);
+                got |= 1u << i;
+            }
+            pos += 8 + len;
+        }
+        if (!ended) goto out;
+        for (int i = 0; i < N_SECTIONS; i++) if (sections[i].must && !(got & (1u << i))) { r = 3; goto out; }
+    } else { r = 3; goto out; }
+    r = mem_load(c, m, n) ? 0 : 1;
+out:
+    free(file); free(m);
+    return r;
+}
+
 void rt_state_point(Cpu *c) {
     int req = rt_state_req;
     rt_state_req = 0;
     if (req == 3) { rewind_push(c); return; }
     if (req == 4) { rewind_pop(c); return; }
-    StateIO s = {0};
-    s.save = req == 1;
-    s.f = fopen(rt_state_path, s.save ? "wb" : "rb");
-    if (!s.f) { rt_state_msg = s.save ? "cannot write the state" : "no state there"; return; }
-    char m[8];
-    if (s.save) fwrite(magic, 1, 8, s.f);
-    else if (fread(m, 1, 8, s.f) != 8 || memcmp(m, magic, 8)) { fclose(s.f); rt_state_msg = "not a state of this program"; return; }
-    if (s.save) { all(&s, c); }
-    else {
-        /* Stage and validate the whole file before touching RAM or device state. mem_save also gives the expected size. */
-        uint8_t *loaded = malloc(STATE_MAX);
-        size_t n = loaded ? mem_save(c, loaded) : 0;
-        if (!n) { free(loaded); fclose(s.f); rt_state_msg = "cannot prepare the state load"; return; }
-        if (fread(loaded, 1, n, s.f) != n) s.err = 1;
-        else if (memcmp(loaded, rt_rom + 0xA0, 0x20)) s.err = 2;
-        else if (!mem_load(c, loaded, n)) s.err = 1;
-        free(loaded);
+    FILE *f = fopen(rt_state_path, req == 1 ? "wb" : "rb");
+    if (!f) { rt_state_msg = req == 1 ? "cannot write the state" : "no state there"; return; }
+    if (req == 1) {
+        int ok = file_save(f, c);
+        if (fclose(f) != 0) ok = 0;
+        rt_state_msg = ok ? "state saved" : "write error";
+        return;
     }
-    fclose(s.f);
-    if (s.err == 2) rt_state_msg = "the state is from another game";
-    else if (s.err) rt_state_msg = s.save ? "write error" : "the state file is damaged";
-    else rt_state_msg = s.save ? "state saved" : "state loaded";
-    if (!s.save && !s.err) { apu_n = 0; rt_rewind_clear(); }
+    int r = file_load(f, c);
+    fclose(f);
+    rt_state_msg = r == 0 ? "state loaded" : r == 1 ? "the state file is damaged" : r == 2 ? "the state is from another game"
+                 : r == 3 ? "the state is from an incompatible version" : "not a state of this program";
+    if (!r) { apu_n = 0; rt_rewind_clear(); }
 }
