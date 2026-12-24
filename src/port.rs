@@ -190,11 +190,16 @@ pub fn build_player(root: &Path, game: &Game) -> Result<PathBuf, String> {
     cmd.args(game_defines(game)).arg("-o").arg(dir.join(exe_name()));
     cmd.args(RUNTIME.iter().map(|f| rt.join(f))).arg(rt.join("game_so.c")).args(game_sources(game));
     if cfg!(windows) {
-        cmd.arg(rt.join("play.def")).arg(&lib).arg("-lm");
+        // play.def is written for whoever links with the player; to make the player itself it has to say NAME, or GNU ld makes a DLL
+        let exports = std::fs::read_to_string(rt.join("play.def")).map_err(|e| format!("play.def: {e}"))?.replacen("LIBRARY", "NAME", 1);
+        let def = dir.join("exports.def");
+        std::fs::write(&def, exports).map_err(|e| e.to_string())?;
+        cmd.arg(def).arg(&lib).arg("-lm");
     } else {
         cmd.arg(&lib).args(["-lm", "-ldl", "-lpthread"]);
     }
     let r = cmd.output().map_err(|e| format!("{:?}: {e}", cmd.get_program()))?;
+    let _ = std::fs::remove_file(dir.join("exports.def"));
     if !r.status.success() {
         return Err(format!("compiling the player failed:\n{}", tail(&String::from_utf8_lossy(&r.stderr))));
     }
