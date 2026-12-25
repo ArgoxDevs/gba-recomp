@@ -11,6 +11,8 @@ pub mod launcher;
 pub mod launcher_linux;
 #[cfg(windows)]
 pub mod launcher_win;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub mod launcher_window;
 pub mod map;
 pub mod port;
 pub mod profile;

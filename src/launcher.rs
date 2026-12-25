@@ -55,6 +55,14 @@ pub enum Key {
     Updating,
     UpdateDone,
     UpdateFailed,
+    /// The Linux window (`launcher_window`): `UpdateAsk` with buttons that say what they do, and what it has besides.
+    UpdateOffer,
+    UpdateNow,
+    UpdateLater,
+    UpdateSkip,
+    DropHint,
+    NoDialog,
+    Back,
 }
 
 pub fn text(lang: Lang, key: Key) -> &'static str {
@@ -92,6 +100,13 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
             Updating => "Downloading and installing the new version. Do not close the window...",
             UpdateDone => "Updated. The launcher restarts.",
             UpdateFailed => "Could not update:",
+            UpdateOffer => "A new version is available: {tag} (you have {current}).\nIt is downloaded, checked and the files replaced; your saves are kept.",
+            UpdateNow => "Update",
+            UpdateLater => "Not now",
+            UpdateSkip => "Skip this version",
+            DropHint => "You can also drop the file on this window.",
+            NoDialog => "Drop the ROM on this window",
+            Back => "Back",
         },
         Lang::Es => match key {
             WindowTitle => "gba-port",
@@ -125,6 +140,13 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
             Updating => "Descargando e instalando la versión nueva. No cierres la ventana...",
             UpdateDone => "Actualizado. El lanzador se reinicia.",
             UpdateFailed => "No se pudo actualizar:",
+            UpdateOffer => "Hay una versión nueva: {tag} (tienes la {current}).\nSe descarga, se comprueba y se reemplazan los archivos; las partidas se conservan.",
+            UpdateNow => "Actualizar",
+            UpdateLater => "Ahora no",
+            UpdateSkip => "Omitir esta versión",
+            DropHint => "También puedes arrastrar el archivo a esta ventana.",
+            NoDialog => "Arrastra la ROM a esta ventana",
+            Back => "Volver",
         },
     }
 }
@@ -369,6 +391,7 @@ gold = \"nope\"
             WindowTitle, Tagline, PickPrompt, PickTitle, PickFilter, PickAction, ChangeAction, PlayAction, PlayWith, FirstBuild, Working, CopyDetail,
             Copied, Close, ChooseAnother, Yes, ErrorTitle, UnknownRomTitle, NoCompilerTitle, BuildFailedTitle, GameFailedTitle, UpdateCheckbox, GameLanguage, UpdateTitle,
             UpdateAsk, UpdateUpToDate, UpdateUnreachable, Updating, UpdateDone, UpdateFailed,
+            UpdateOffer, UpdateNow, UpdateLater, UpdateSkip, DropHint, NoDialog, Back,
         ];
         for k in all {
             let (en, es) = (text(Lang::En, k), text(Lang::Es, k));
