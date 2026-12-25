@@ -216,14 +216,11 @@ static void text_draw2x(Canvas *c, int x, int y, const char *s, uint32_t rgb, ui
         glyph_ink(ch, &lo, &hi);
         glyph_rows(ch, rows);
         if (hi >= lo)
-            for (row = 0; row < GLYPH_ROWS; row++) {
-                unsigned v = glyph_bold(rows[row]);
+            for (row = 0; row < GLYPH_ROWS * 2; row++) { /* the whole shadow first, so it does not cut the pixels beside it */
+                unsigned v = glyph_bold(rows[row % GLYPH_ROWS]);
+                int front = row >= GLYPH_ROWS;
                 for (b = lo; b <= hi; b++)
-                    if (v >> b & 1) {
-                        int px = x + (hi - b) * 2, py = y + (row - GLYPH_TOP) * 2;
-                        cv_rect(c, px + 1, py + 1, 2, 2, edge);
-                        cv_rect(c, px, py, 2, 2, rgb);
-                    }
+                    if (v >> b & 1) cv_rect(c, x + (hi - b) * 2 + !front, y + (row % GLYPH_ROWS - GLYPH_TOP) * 2 + !front, 2, 2, front ? rgb : edge);
             }
         x += glyph_adv(ch) * 2;
     }

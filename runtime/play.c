@@ -26,6 +26,10 @@ void sys_report(void) {} /* only the headless runner reports */
 
 
 #include "play_menu.h"
+#if defined(__linux__) && !defined(__ANDROID__)
+#define PLAY_LAUNCHER
+#include "play_launcher.h"
+#endif
 #ifdef __ANDROID__
 #include "play_touch.h"
 #include "play_edit.h"
@@ -274,6 +278,9 @@ int game_so_load(void); /* game_so.c */
 #endif
 
 int main(int argc, char **argv) {
+#ifdef PLAY_LAUNCHER
+    if (argc > 1 && !strcmp(argv[1], "--launcher")) return launcher_main(argc, argv); /* the window of gba-port: no game yet */
+#endif
 #ifdef RT_GAME_SO
     if (!game_so_load()) return 9;
     if (argc == 2 && !strcmp(argv[1], "--probe")) return 0; /* gba-port asks whether this program and its game.so work here */

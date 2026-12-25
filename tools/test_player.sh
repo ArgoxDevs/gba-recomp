@@ -45,5 +45,16 @@ i = (h // 2 * w + w // 2) * 3
 r, g, b = p[i:i + 3]
 sys.exit(0 if g > 200 and r < 60 and b < 60 else "color inesperado: %d,%d,%d" % (r, g, b))
 PY
+# la ventana del lanzador (Linux): una ROM que no es, el aviso, otra ROM y a jugar; zenity es un guion que contesta por la persona
+if [ "$(uname)" = Linux ]; then
+    mkdir -p "$w/bin"; cp "$w/test.gba" "$w/otra.gba"; printf x >> "$w/otra.gba"; rm -f "$w/shot.ppm"
+    abs=$(cd "$w" && pwd)
+    printf '#!/bin/sh\n[ -e "%s/preguntado" ] && echo "%s/test.gba" || { : > "%s/preguntado"; echo "%s/otra.gba"; }\n' "$abs" "$abs" "$abs" "$abs" > "$w/bin/zenity"
+    chmod +x "$w/bin/zenity"
+    env LC_ALL=es_ES.UTF-8 DISPLAY="${DISPLAY:-:0}" GBA_PORT_DIALOG=zenity PATH="$abs/bin:$PATH" GBA_PORT_LAUNCHER_SCRIPT=lang,lang,main,third,main GBA_PORT_LAUNCHER_SHOT="$w/launcher.ppm" \
+        timeout 60 "$port" --launcher --games "$w/games" --cache "$w/cache2" -- --nolimit --main-shot "$w/shot.ppm" || { echo "el lanzador falló: $?"; exit 1; }
+    [ -e "$w/preguntado" ] && [ -f "$w/shot.ppm" ] && [ -f "$w/launcher.ppm" ] && grep -q 'test.gba' "$w/cache2/last-rom.txt" && grep -qx 'language=es' "$w/saves/config.ini" || { echo "el lanzador no llegó a jugar"; exit 1; }
+    echo "ventana del lanzador: bien"
+fi
 rm -rf player/test
 echo "reproductor precompilado: bien"

@@ -117,7 +117,7 @@ pub fn cache_dir() -> PathBuf {
 
 const RUNTIME: &[&str] = &["gba_cpu.c", "gba_bus.c", "gba_sys.c", "gba_ppu.c", "gba_apu.c", "gba_state.c", "gba_save.c", "gba_bios.c", "play.c"];
 
-const HEADERS: &[&str] = &["gba_rt.h", "gba_sys.h", "gba_interp.h", "play_menu.h", "play_ui.h", "play_touch.h", "play_edit.h", "game_so.c", "game_dll.c", "play.def"];
+const HEADERS: &[&str] = &["gba_rt.h", "gba_sys.h", "gba_interp.h", "play_menu.h", "play_launcher.h", "play_ui.h", "play_touch.h", "play_edit.h", "game_so.c", "game_dll.c", "play.def"];
 
 /// Is there a precompiled player for this system?
 const HAS_PLAYER: bool = cfg!(any(target_os = "linux", windows));
@@ -547,10 +547,13 @@ pub fn run(o: &Options, launch: bool, game_args: &[String], ui: &dyn Ui) -> i32 
 /// The look of the player's menu from `[launcher]` of the profile: `--brand NAME --theme BG,PANEL,GOLD,INK` (RRGGBB).
 fn theme_args(game: &Game) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(&game.profile) else { return Vec::new() };
-    let b = crate::launcher::parse_brand(&text, game.profile.parent().unwrap_or(Path::new(".")));
+    brand_args(&crate::launcher::parse_brand(&text, game.profile.parent().unwrap_or(Path::new("."))))
+}
+
+pub fn brand_args(b: &crate::launcher::Brand) -> Vec<String> {
     let rgb = |c: u32| format!("{:02X}{:02X}{:02X}", c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF); // 0x00BBGGRR to RRGGBB
     let t = b.theme;
-    vec!["--brand".into(), b.name, "--theme".into(), format!("{},{},{},{}", rgb(t.bg), rgb(t.panel), rgb(t.gold), rgb(t.ink))]
+    vec!["--brand".into(), b.name.clone(), "--theme".into(), format!("{},{},{},{}", rgb(t.bg), rgb(t.panel), rgb(t.gold), rgb(t.ink))]
 }
 
 /// The languages of the game's text the player offers, in the order of its menu: (`language=` code in config.ini, name).
