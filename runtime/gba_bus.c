@@ -105,14 +105,18 @@ static void io_write16(u32 off, u32 v) {
         return;
     }
     io_set16(off, v);
+    if ((off & 0x3E8 & ~0x10u) == 0x28) ppu_affine_write(off); /* 0x28..0x2E and 0x38..0x3E */
     if (off >= 0x60 && off < 0xA0) apu_write16(off, v);
 }
+
+u32 rt_open;     /* see OB in gba_rt.h */
+u32 rt_bios_bus; /* the last instruction the BIOS fetched: all that can be read of it from outside */
 
 u32 rd8(u32 a) {
     switch (a >> 24) {
     case 0x02: return rt_ewram[a & 0x3FFFF];
     case 0x03: return rt_iwram[a & 0x7FFF];
-    case 0x04: { if ((a & 0xFFFFFF) >= 0x400) return 0; u32 v = io_read16(a & ~1u); return (a & 1) ? v >> 8 : v & 0xFF; }
+    case 0x04: { if ((a & 0xFFFFFF) >= 0x400) return (rt_open >> (a & 3) * 8) & 0xFF; u32 v = io_read16(a & ~1u); return (a & 1) ? v >> 8 : v & 0xFF; }
     case 0x05: return rt_pal[a & 0x3FF];
     case 0x06: return rt_vram[vram_off(a)];
     case 0x07: return rt_oam[a & 0x3FF];
@@ -123,14 +127,14 @@ u32 rd8(u32 a) {
         return o < rt_rom_len ? rt_rom[o] : (a >> 1) & 0xFF;
     }
     case 0x0E: case 0x0F: return sram[a & 0xFFFF];
-    default: return 0;
+    default: return ((a < 0x4000 ? rt_bios_bus : rt_open) >> (a & 3) * 8) & 0xFF;
     }
 }
 
 u32 rd16(u32 a) {
     u32 v;
     switch (a >> 24) {
-    case 0x04: v = (a & 0xFFFFFF) < 0x400 ? io_read16(a & ~1u) : 0; break;
+    case 0x04: v = (a & 0xFFFFFF) < 0x400 ? io_read16(a & ~1u) : rt_open >> (a & 2) * 8 & 0xFFFF; break;
     case 0x0D:
         /* the EEPROM (at 0x0D000000 on 16 MB ROMs, at its top on bigger ones): one bit per halfword read */
         if (rt_rom_len <= 0x1000000 || (a & 0x01FFFFFF) >= 0x01FFFF00) { v = eeprom_read_bit(); break; }
@@ -148,7 +152,7 @@ u32 rd32(u32 a) {
     switch (a >> 24) {
     case 0x02: v = *(u32 *)(rt_ewram + (b & 0x3FFFF)); break;
     case 0x03: v = *(u32 *)(rt_iwram + (b & 0x7FFF)); break;
-    case 0x04: v = (a & 0xFFFFFF) < 0x400 ? io_read16(b) | (io_read16(b + 2) << 16) : 0; break;
+    case 0x04: v = (a & 0xFFFFFF) < 0x400 ? io_read16(b) | (io_read16(b + 2) << 16) : rt_open; break;
     case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: {
         u32 o = b & 0x01FFFFFF;
         ROM_HIT(o);
@@ -246,4 +250,4 @@ void rt_missing(Cpu *c, u32 target) {
     rt_interpret(c, target);
 }
 void rt_untranslated(Cpu *c, u32 addr) { rt_missing(c, addr); }
-void rt_swi(Cpu *c, u32 n) { bios_swi(c, n); }
+void rt_swi(Cpu *c, u32 n) { bios_swi(c, n); rt_bios_bus = 0xE3A02004u; }

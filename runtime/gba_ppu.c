@@ -21,13 +21,13 @@ static inline u32 pal16(u32 i) { return ((const uint16_t *)rt_pal)[i] & 0x7FFF; 
 static uint32_t to_rgb(u32 c) { return ((c & 31) * 255 / 31) << 16 | (((c >> 5) & 31) * 255 / 31) << 8 | (((c >> 10) & 31) * 255 / 31); }
 static u32 reg(u32 off) { return io_get16(off); }
 
-static void load_affine(void) {
-    for (int i = 0; i < 2; i++) {
-        u32 b = 0x28 + i * 0x10;
-        aff_x[i] = (int32_t)((reg(b) | (reg(b + 2) << 16)) << 4) >> 4;
-        aff_y[i] = (int32_t)((reg(b + 4) | (reg(b + 6) << 16)) << 4) >> 4;
-    }
+/* a write to BG2X, BG2Y, BG3X or BG3Y (off: 0x28..0x2E, 0x38..0x3E) counts from the next line on, also in the middle of the picture */
+void ppu_affine_write(u32 off) {
+    int32_t *a = off & 4 ? aff_y : aff_x;
+    off &= ~3u;
+    a[(off >> 4) - 2] = (int32_t)((reg(off) | (reg(off + 2) << 16)) << 4) >> 4;
 }
+static void load_affine(void) { for (u32 off = 0x28; off < 0x40; off += off == 0x2C ? 12 : 4) ppu_affine_write(off); }
 
 /* VRAM is 96 KB: offsets 0x18000..0x1FFFF mirror 0x10000..0x17FFF */
 static inline u32 vram_off(u32 o) { o &= 0x1FFFF; return o >= 0x18000 ? o - 0x8000 : o; }

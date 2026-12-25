@@ -24,6 +24,8 @@ extern u32 rt_rom_len;
 u32 io_get16(u32 off);
 void io_set16(u32 off, u32 v); /* storage only, no side effects */
 
+extern u32 rt_bios_bus; /* what a read of the BIOS gives (bus.c) */
+
 /* system.c */
 void sys_init(Cpu *c);
 void sys_frame(Cpu *c);            /* one frame: 228 lines, VBlank, interrupts, DMA, timers */
@@ -66,6 +68,7 @@ void game_init(uint8_t *rom, u32 len, const char *game_dir, const char *language
 #endif
 extern void (*sys_frame_hook)(u32 frame);
 int ppu_write_ppm(const char *path);
+void ppu_affine_write(u32 off);
 extern uint32_t ppu_frame[160][240];
 extern u32 sys_keys; /* pressed keys, active high (bit 0 = A) */
 

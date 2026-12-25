@@ -145,6 +145,8 @@ pub fn function(rom: &Rom, d: &Discovery, entry: u32, calls: &mut BTreeSet<u32>,
                 writeln!(o, "{indent}goto L_{t:08X};").unwrap();
             }
         };
+        // the instruction two ahead: what a load from an address with nothing there gives (the ROM's bus is 16 bits wide: twice)
+        let ob = format!("OB(0x{0:04X}{0:04X}u); ", rom.read16(pc + 4).unwrap_or(0));
         let line = |o: &mut String, s: String| writeln!(o, "    {s} // {:08X} {}", pc, i.text.replace("*/", "")).unwrap();
         match h >> 11 {
             0b00000..=0b00010 => {
@@ -232,11 +234,11 @@ pub fn function(rom: &Rom, d: &Discovery, entry: u32, calls: &mut BTreeSet<u32>,
                     0 => format!("wr32({a}, {rd});"),
                     1 => format!("wr16({a}, {rd});"),
                     2 => format!("wr8({a}, {rd});"),
-                    3 => format!("{rd} = (u32)(s32)(int8_t)rd8({a});"),
-                    4 => format!("{rd} = rd32({a});"),
-                    5 => format!("{rd} = rd16({a});"),
-                    6 => format!("{rd} = rd8({a});"),
-                    _ => format!("{rd} = rdsh({a});"),
+                    3 => format!("{ob}{rd} = (u32)(s32)(int8_t)rd8({a});"),
+                    4 => format!("{ob}{rd} = rd32({a});"),
+                    5 => format!("{ob}{rd} = rd16({a});"),
+                    6 => format!("{ob}{rd} = rd8({a});"),
+                    _ => format!("{ob}{rd} = rdsh({a});"),
                 };
                 line(&mut o, s);
             }
@@ -248,15 +250,15 @@ pub fn function(rom: &Rom, d: &Discovery, entry: u32, calls: &mut BTreeSet<u32>,
                 let s = match (load, byte) {
                     (false, false) => format!("wr32({a}, {rd});"),
                     (false, true) => format!("wr8({a}, {rd});"),
-                    (true, false) => format!("{rd} = rd32({a});"),
-                    (true, true) => format!("{rd} = rd8({a});"),
+                    (true, false) => format!("{ob}{rd} = rd32({a});"),
+                    (true, true) => format!("{ob}{rd} = rd8({a});"),
                 };
                 line(&mut o, s);
             }
             0b10000 | 0b10001 => {
                 let a = format!("{} + {}", r(t3(3)), ((h >> 6) & 0x1F) * 2);
                 let rd = r(t3(0));
-                line(&mut o, if h & (1 << 11) != 0 { format!("{rd} = rd16({a});") } else { format!("wr16({a}, {rd});") });
+                line(&mut o, if h & (1 << 11) != 0 { format!("{ob}{rd} = rd16({a});") } else { format!("wr16({a}, {rd});") });
             }
             0b10010 | 0b10011 => {
                 let a = format!("r13 + {}", (h & 0xFF) * 4);
@@ -307,7 +309,7 @@ pub fn function(rom: &Rom, d: &Discovery, entry: u32, calls: &mut BTreeSet<u32>,
                 if list.is_empty() || list.contains(&rb) {
                     return Err(format!("{} at 0x{pc:08X}", i.text));
                 }
-                let mut s = String::new();
+                let mut s = if h & (1 << 11) != 0 { ob } else { String::new() };
                 for (k, &b) in list.iter().enumerate() {
                     if h & (1 << 11) != 0 {
                         write!(s, "{} = rd32({} + {}); ", r(b), r(rb), k * 4).unwrap();

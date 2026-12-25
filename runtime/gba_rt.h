@@ -28,6 +28,10 @@ u32 rt_mrs(Cpu *c);
 void rt_msr(Cpu *c, u32 fields, u32 v);
 u32 rt_mrs_spsr(Cpu *c);
 void rt_msr_spsr(Cpu *c, u32 fields, u32 v);
+/* what a read from an address with nothing behind it gives (the game does it through null pointers, and sometimes counts on it): the
+   instruction the CPU is fetching, two ahead of the load; the generated code says it before every load that could be one of those */
+RT_DATA u32 rt_open;
+#define OB(op) (rt_open = (op))
 /* time: a backward branch is a place where time can pass and interrupts can be taken */
 RT_DATA int rt_budget;
 void rt_yield(Cpu *c);

@@ -55,6 +55,7 @@ static int in_branch(Cpu *c, u32 pc, u32 target, u32 *next) {
 
 /* ---- Thumb ---- */
 static int step_thumb(Cpu *c, u32 pc, u32 lr0, u32 sp0, u32 *next) {
+    OB(rd16(pc + 4) * 0x10001u);
     u32 h = rd16(pc), d = h & 7, s = (h >> 3) & 7, m = (h >> 6) & 7, d8 = (h >> 8) & 7, n5 = (h >> 6) & 31, a;
 #define VAL(x) ((x) == 15 ? pc + 4 : R[x])
     switch (h >> 11) {
@@ -240,6 +241,7 @@ static int arm_extra(Cpu *c, u32 w, u32 pc) {
 }
 
 static int step_arm(Cpu *c, u32 pc, u32 lr0, u32 sp0, u32 *next) {
+    OB(rd32(pc + 8));
     u32 w = rd32(pc), rn = (w >> 16) & 15, rd = (w >> 12) & 15, sbit = (w >> 20) & 1, a, e, t;
     if (w >> 28 == 15) return IN_BAD;
     if (!cond_ok(c, w >> 28)) return IN_NEXT;

@@ -94,6 +94,34 @@ int main(void) {
         call(0x13, E + 0xC00, E + 0xD00, 0, 0);
         EQ(rd32(E + 0xD00), 0x61626261u);
     }
+    /* reads of the BIOS give what it fetched last (here, on leaving a call); reads of nothing, what the CPU is fetching */
+    {
+        c.r[0] = 7; c.r[1] = 2; rt_swi(&c, 0x06);
+        OB(0x12345678u);
+        EQ(rd32(0), 0xE3A02004u); EQ(rd8(1), 0x20); EQ(rd16(2), 0xE3A0);
+        EQ(rd32(0x4000), 0x12345678u); EQ(rd8(0x10000003u), 0x12); EQ(rd16(0x01000002u), 0x1234); EQ(rd8(0x04000401u), 0x56);
+        /* the DMA cannot read the BIOS: it writes again the last thing that it read */
+        wr32(E + 0xE00, 0xCAFEBABEu); wr32(E + 0xE10, 0);
+        wr32(0x040000D4, E + 0xE00); wr32(0x040000D8, E + 0xE08); wr32(0x040000DC, 0x84000001u);
+        wr32(0x040000D4, 0); wr32(0x040000D8, E + 0xE10); wr32(0x040000DC, 0x84000001u);
+        EQ(rd32(E + 0xE10), 0xCAFEBABEu);
+        /* CpuSet refuses to copy from the BIOS */
+        wr32(E + 0xE20, 0x55555555u); call(0x0B, 0, E + 0xE20, 0x04000001u, 0); EQ(rd32(E + 0xE20), 0x55555555u);
+    }
+    /* BG2X written between two lines (as an HBlank DMA does) moves the next line: tile 1 is solid, tile 0 is empty */
+    {
+        void ppu_line(int y);
+        wr16(0x04000000, 0x0402); wr16(0x0400000C, 0x0100); wr16(0x05000002, 0x7FFF);
+        for (u32 i = 0; i < 64; i += 2) wr16(0x06000040 + i, 0x0101);
+        wr16(0x06000800, 0x0001);
+        wr16(0x04000020, 0x100); wr16(0x04000022, 0); wr16(0x04000024, 0); wr16(0x04000026, 0);
+        wr32(0x04000028, 0); wr32(0x0400002C, 0);
+        ppu_line(0); ppu_line(1);
+        EQ(ppu_frame[1][7] & 0xFFFFFF, 0xFFFFFF); EQ(ppu_frame[1][8] & 0xFFFFFF, 0);
+        wr32(0x04000028, 0x0FFFFC00u); /* -4 */
+        ppu_line(2);
+        EQ(ppu_frame[2][3] & 0xFFFFFF, 0); EQ(ppu_frame[2][11] & 0xFFFFFF, 0xFFFFFF); EQ(ppu_frame[2][12] & 0xFFFFFF, 0);
+    }
     printf("%d checks, %d failed\n", total, fails);
     return fails != 0;
 }

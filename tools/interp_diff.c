@@ -39,7 +39,7 @@ void wr8(u32 a, u32 v) {
 }
 void wr16(u32 a, u32 v) { a &= ~1u; wr8(a, v); wr8(a + 1, v >> 8); }
 void wr32(u32 a, u32 v) { a &= ~3u; wr16(a, v); wr16(a + 2, v >> 16); }
-u32 rt_site; int rt_budget; volatile int rt_state_req;
+u32 rt_site, rt_open; int rt_budget; volatile int rt_state_req;
 void rt_state_point(Cpu *c) { (void)c; }
 void rt_yield(Cpu *c) { (void)c; tick(); steps += 300; rt_budget = 300; }
 void rt_swi(Cpu *c, u32 n) { tick(); c->r[0] = mix(c->r[0] + n); c->r[1] ^= n; }
